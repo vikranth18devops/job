@@ -1,0 +1,28 @@
+trigger:
+  - main
+
+pool:
+  vmImage: ubuntu-latest
+
+steps:
+  - task: UsePythonVersion@0
+    inputs:
+      versionSpec: "3.12"
+  - script: |
+      cd backend
+      pip install -r requirements.txt
+      pytest tests -v
+    displayName: "Backend Pytest Suite"
+    env:
+      DATABASE_URL: sqlite:///./az_test.db
+      SECRET_KEY: azure-ci-placeholder-not-production
+
+  - task: NodeTool@0
+    inputs:
+      versionSpec: "22.x"
+  - script: |
+      cd frontend
+      npm install --no-audit --no-fund
+      npm run typecheck
+      npm run build
+    displayName: "Build Candidate, Employer & Admin Portals"

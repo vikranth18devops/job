@@ -1,0 +1,40 @@
+{
+  "name": "hiresphere-frontend",
+  "private": true,
+  "version": "1.0.0",
+  "workspaces": [
+    "shared-ui",
+    "candidate-portal",
+    "employer-portal",
+    "admin-portal"
+  ],
+  "scripts": {
+    "dev:candidate": "npm --workspace=candidate-portal run dev",
+    "dev:employer": "npm --workspace=employer-portal run dev",
+    "dev:admin": "npm --workspace=admin-portal run dev",
+    "build": "npm --workspace=candidate-portal run build && npm --workspace=employer-portal run build && npm --workspace=admin-portal run build",
+    "typecheck": "npm --workspace=candidate-portal run typecheck && npm --workspace=employer-portal run typecheck && npm --workspace=admin-portal run typecheck"
+  },
+  "dependencies": {
+    "@tanstack/react-query": "^5.62.0",
+    "clsx": "^2.1.1",
+    "lucide-react": "^0.468.0",
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1",
+    "react-hook-form": "^7.54.0",
+    "react-router-dom": "^6.28.0",
+    "recharts": "^2.15.0",
+    "tailwind-merge": "^2.5.5",
+    "zod": "^3.24.0"
+  },
+  "devDependencies": {
+    "@types/react": "^18.3.17",
+    "@types/react-dom": "^18.3.5",
+    "@vitejs/plugin-react": "^4.3.4",
+    "autoprefixer": "^10.4.20",
+    "postcss": "^8.4.49",
+    "tailwindcss": "^3.4.16",
+    "typescript": "^5.7.2",
+    "vite": "^6.0.5"
+  }
+}

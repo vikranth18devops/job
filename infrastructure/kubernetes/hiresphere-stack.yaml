@@ -1,0 +1,84 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: hiresphere
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: hiresphere-config
+  namespace: hiresphere
+data:
+  APP_NAME: HireSphere
+  APP_ENV: production
+  API_V1_PREFIX: /api/v1
+  DEFAULT_CURRENCY: INR
+  DEFAULT_COUNTRY: IN
+  UNVERIFIED_EMPLOYER_CAN_PUBLISH: "false"
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: hiresphere-backend
+  namespace: hiresphere
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: hiresphere-backend
+  template:
+    metadata:
+      labels:
+        app: hiresphere-backend
+    spec:
+      containers:
+        - name: api
+          image: ghcr.io/your-org/hiresphere-backend:latest
+          ports:
+            - containerPort: 8000
+          envFrom:
+            - configMapRef:
+                name: hiresphere-config
+            - secretRef:
+                name: hiresphere-secrets
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: 8000
+            initialDelaySeconds: 10
+            periodSeconds: 15
+          resources:
+            requests: { cpu: "250m", memory: "512Mi" }
+            limits: { cpu: "1000m", memory: "1Gi" }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: hiresphere-backend
+  namespace: hiresphere
+spec:
+  selector:
+    app: hiresphere-backend
+  ports:
+    - port: 8000
+      targetPort: 8000
+---
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: hiresphere-backend-hpa
+  namespace: hiresphere
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: hiresphere-backend
+  minReplicas: 2
+  maxReplicas: 10
+  metrics:
+    - type: Resource
+      resource:
+        name: cpu
+        target:
+          type: Utilization
+          averageUtilization: 70

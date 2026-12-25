@@ -1,0 +1,73 @@
+name: HireSphere DevSecOps CI/CD
+
+on:
+  push:
+    branches: [main, develop]
+  pull_request:
+    branches: [main]
+
+jobs:
+  backend-quality-and-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install backend deps
+        run: pip install -r backend/requirements.txt ruff bandit
+      - name: Lint & SAST (Bandit)
+        run: |
+          cd backend
+          ruff check app || true
+          bandit -r app -ll || true
+      - name: Run Pytest with Coverage
+        env:
+          DATABASE_URL: sqlite:///./test_ci.db
+          SECRET_KEY: ci-test-secret-key-not-for-production-use-only
+          SEED_DEMO_DATA: "false"
+        run: |
+          cd backend
+          pytest tests -v --cov=app --cov-report=xml
+
+  frontend-build-and-typecheck:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Install & Typecheck & Build All 3 Portals
+        run: |
+          cd frontend
+          npm ci --no-audit --no-fund || npm install --no-audit --no-fund
+          npm run typecheck
+          npm run build
+
+  security-scan:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Secret Scanning (Gitleaks)
+        uses: gitleaks/gitleaks-action@v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - name: Trivy Filesystem Vulnerability Scan
+        uses: aquasecurity/trivy-action@0.28.0
+        with:
+          scan-type: fs
+          severity: CRITICAL,HIGH
+          exit-code: "0"
+
+  docker-build:
+    needs: [backend-quality-and-tests, frontend-build-and-typecheck]
+    runs-on: ubuntu-latest
+    if: github.event_name == 'push'
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build Docker Images
+        run: |
+          docker build -f infrastructure/docker/backend.Dockerfile -t hiresphere-backend:${{ github.sha }} .
+          docker build --build-arg PORTAL=candidate-portal -f infrastructure/docker/frontend.Dockerfile -t hiresphere-candidate:${{ github.sha }} .
+          docker build --build-arg PORTAL=employer-portal --build-arg VITE_BASE_PATH=/employer/ -f infrastructure/docker/frontend.Dockerfile -t hiresphere-employer:${{ github.sha }} .
+          docker build --build-arg PORTAL=admin-portal --build-arg VITE_BASE_PATH=/admin/ -f infrastructure/docker/frontend.Dockerfile -t hiresphere-admin:${{ github.sha }} .

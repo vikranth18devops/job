@@ -1,0 +1,361 @@
+import React, { useEffect, useState } from 'react';
+import { NavLink, useLocation, useNavigate } from 'react-router-dom';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import {
+  Bell, Bookmark, Briefcase, Calendar, ClipboardCheck, Compass, FileText,
+  Home, LogOut, Palette, Search, Settings, ShieldAlert, Sparkles, User, Send, X,
+} from 'lucide-react';
+import { api, API_BASE, AppFooter, HireSphereLogo, cn, useAuth, useTheme } from '@hiresphere/shared-ui';
+import { CandidateThemeDrawer } from './CandidateThemeDrawer';
+
+function resolveAvatar(url?: string | null): string | null {
+  if (!url) return null;
+  if (/^https?:\/\//i.test(url) || url.startsWith('data:')) return url;
+  if (url.startsWith('/api/')) return `${API_BASE.replace(/\/api\/v1\/?$/, '')}${url}`;
+  return url;
+}
+
+/**
+ * Dedicated consumer-marketplace shell exclusively for the Candidate / Job Seeker side.
+ * Layout: Slim primary nav bar + Studio pill sub-bar + native-feel mobile bottom tab bar.
+ */
+export const CandidateShell: React.FC<{ unreadCount?: number; children: React.ReactNode }> = ({
+  unreadCount = 0,
+  children,
+}) => {
+  const { user, logout } = useAuth();
+  const { skinMeta, applyPersonalTheme, clearPersonalTheme } = useTheme();
+  const [nudgeDismissed, setNudgeDismissed] = useState(false);
+  const [themeOpen, setThemeOpen] = useState(false);
+  const [imgErr, setImgErr] = useState(false);
+  const [q, setQ] = useState('');
+  const nav = useNavigate();
+  const location = useLocation();
+  const qc = useQueryClient();
+  const profQ = useQuery({ queryKey: ['cand-profile'], queryFn: () => api.get('/candidates/profile'), enabled: !!user });
+  const themePrefQ = useQuery({
+    queryKey: ['cand-theme-pref', user?.id],
+    queryFn: () => api.get('/candidates/preferences/theme'),
+    enabled: !!user,
+    staleTime: 60_000,
+  });
+
+  // Hydrate candidate's saved Outlook-style personal theme on login
+  useEffect(() => {
+    const pref = themePrefQ.data?.data;
+    if (!pref) return;
+    applyPersonalTheme(pref);
+  }, [themePrefQ.data, applyPersonalTheme]);
+
+  // Clear personal override when leaving the logged-in Candidate shell
+  useEffect(() => {
+    return () => {
+      clearPersonalTheme();
+    };
+  }, [clearPersonalTheme]);
+  const tabsQ = useQuery({
+    queryKey: ['cand-tabs'],
+    queryFn: () => api.get('/jobs/candidate-tabs'),
+    refetchOnWindowFocus: true,
+  });
+
+  useEffect(() => {
+    const onStorage = (e: StorageEvent) => {
+      if (e.key === 'hs_candidate_tabs_changed') qc.invalidateQueries({ queryKey: ['cand-tabs'] });
+    };
+    window.addEventListener('storage', onStorage);
+    return () => window.removeEventListener('storage', onStorage);
+  }, [qc]);
+
+  const portalTabs: Record<string, boolean> = tabsQ.data?.data?.portal || {};
+  const isTabOn = (k: string) => portalTabs[k] !== false;
+
+  const completionPct: number = profQ.data?.data?.completion_percentage ?? 100;
+  const avatarSrc = !imgErr ? resolveAvatar(user?.avatar_url || profQ.data?.data?.avatar_url) : null;
+  const showProfileNudge = !nudgeDismissed && !!profQ.data?.data && (completionPct < 70 || !avatarSrc);
+
+  const primaryLinks = [
+    { key: 'jobs', to: '/jobs', label: 'Explore Jobs' },
+    { key: 'recommended', to: '/recommended', label: 'For You' },
+    { key: 'applications', to: '/applications', label: 'Applications' },
+    { key: 'saved', to: '/saved', label: 'Saved' },
+  ].filter((l) => isTabOn(l.key));
+
+  const studioLinks = [
+    { key: 'home', to: '/', label: 'Home Hub', icon: <Home className="w-3.5 h-3.5" /> },
+    { key: 'profile', to: '/profile', label: 'My Profile', icon: <User className="w-3.5 h-3.5" /> },
+    { key: 'resumes', to: '/resumes', label: 'Resumes', icon: <FileText className="w-3.5 h-3.5" /> },
+    { key: 'interviews', to: '/interviews', label: 'Interviews', icon: <Calendar className="w-3.5 h-3.5" /> },
+    { key: 'assessments', to: '/assessments', label: 'Assessments', icon: <ClipboardCheck className="w-3.5 h-3.5" /> },
+    { key: 'resources', to: '/resources', label: 'Career Hub', icon: <Compass className="w-3.5 h-3.5" /> },
+    { key: 'settings', to: '/settings', label: 'Privacy & MFA', icon: <Settings className="w-3.5 h-3.5" /> },
+  ].filter((l) => l.key === 'home' || isTabOn(l.key));
+
+  const mobileTabs = [
+    { key: 'home', to: '/', label: 'Home', icon: <Home className="w-4 h-4" /> },
+    { key: 'jobs', to: '/jobs', label: 'Jobs', icon: <Briefcase className="w-4 h-4" /> },
+    { key: 'recommended', to: '/recommended', label: 'Matches', icon: <Sparkles className="w-4 h-4" /> },
+    { key: 'applications', to: '/applications', label: 'Applied', icon: <Send className="w-4 h-4" /> },
+    { key: 'profile', to: '/profile', label: 'Profile', icon: <User className="w-4 h-4" /> },
+  ].filter((l) => l.key === 'home' || isTabOn(l.key));
+
+  const routeKeyMap: Record<string, string> = {
+    '/jobs': 'jobs', '/recommended': 'recommended', '/applications': 'applications', '/saved': 'saved',
+    '/profile': 'profile', '/resumes': 'resumes', '/interviews': 'interviews',
+    '/assessments': 'assessments', '/resources': 'resources', '/settings': 'settings',
+  };
+  const currentTabKey = routeKeyMap[location.pathname];
+  const isCurrentRouteDisabled = !!currentTabKey && !isTabOn(currentTabKey);
+
+  const handleLogout = async () => {
+    clearPersonalTheme();
+    await logout();
+    nav('/explore');
+  };
+
+  return (
+    <div className="min-h-screen flex flex-col pb-20 md:pb-6" style={{ color: 'var(--hs-ink)' }}>
+      {/* Primary Consumer Marketplace Header */}
+      <header
+        className="sticky top-0 z-30 border-b backdrop-blur-xl no-print"
+        style={{ backgroundColor: 'color-mix(in srgb, var(--hs-surface) 92%, transparent)', borderColor: 'var(--hs-border)' }}
+      >
+        <div className="max-w-[1380px] mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-4">
+          <div className="flex items-center gap-6 shrink-0">
+            <button onClick={() => nav('/')} className="text-left">
+              <HireSphereLogo size={30} subtitle="Careers · Free" />
+            </button>
+            <nav className="hidden lg:flex items-center gap-1">
+              {primaryLinks.map((l) => (
+                <NavLink
+                  key={l.to}
+                  to={l.to}
+                  className={({ isActive }) =>
+                    cn(
+                      'px-3.5 py-2 rounded-lg text-[13.5px] font-semibold transition-all',
+                      isActive ? 'bg-black/[0.05]' : 'hover:opacity-80'
+                    )
+                  }
+                  style={({ isActive }) => ({
+                    color: isActive ? 'var(--hs-saffron)' : 'var(--hs-muted)',
+                  })}
+                >
+                  {l.label}
+                </NavLink>
+              ))}
+            </nav>
+          </div>
+
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              nav(`/jobs${q.trim() ? `?q=${encodeURIComponent(q.trim())}` : ''}`);
+            }}
+            className="hidden md:flex items-center flex-1 max-w-md relative"
+          >
+            <Search className="w-4 h-4 absolute left-3.5" style={{ color: 'var(--hs-muted)' }} />
+            <input
+              value={q}
+              onChange={(e) => setQ(e.target.value)}
+              placeholder="Search role, skill, or company..."
+              className="w-full pl-10 pr-4 py-2 text-sm rounded-full border outline-none transition focus:ring-2 focus:ring-[var(--hs-saffron)]/25"
+              style={{ backgroundColor: 'var(--hs-surface-alt)', borderColor: 'var(--hs-border)', color: 'var(--hs-ink)' }}
+            />
+          </form>
+
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => setThemeOpen(true)}
+              className="w-9 h-9 rounded-full border flex items-center justify-center hover:opacity-80 transition"
+              style={{ backgroundColor: 'var(--hs-surface-solid)', borderColor: 'var(--hs-border)', color: 'var(--hs-saffron)' }}
+              title="Theme preferences"
+              aria-label="Open theme preferences"
+            >
+              <Palette className="w-4 h-4" />
+            </button>
+            <button
+              onClick={() => nav('/notifications')}
+              className="relative w-9 h-9 rounded-full border flex items-center justify-center hover:opacity-80"
+              style={{ backgroundColor: 'var(--hs-surface-solid)', borderColor: 'var(--hs-border)' }}
+              title="Notifications"
+            >
+              <Bell className="w-4 h-4" />
+              {unreadCount > 0 && (
+                <span className="absolute -top-0.5 -right-0.5 w-4 h-4 rounded-full text-[9px] font-bold flex items-center justify-center hs-btn-accent">
+                  {unreadCount}
+                </span>
+              )}
+            </button>
+            <button
+              onClick={() => nav('/profile')}
+              className="hidden sm:flex items-center gap-2 pl-1 pr-3 py-1 rounded-full border hover:opacity-90"
+              style={{ backgroundColor: 'var(--hs-surface-solid)', borderColor: 'var(--hs-border)' }}
+            >
+              {avatarSrc ? (
+                <img
+                  src={avatarSrc}
+                  alt={user?.full_name || 'Profile'}
+                  onError={() => setImgErr(true)}
+                  className="w-7 h-7 rounded-full object-cover border shrink-0"
+                  style={{ borderColor: 'var(--hs-border)' }}
+                />
+              ) : (
+                <span
+                  className="w-7 h-7 rounded-full flex items-center justify-center text-[11px] font-bold text-white shrink-0"
+                  style={{ background: `linear-gradient(135deg, ${skinMeta.primary}, ${skinMeta.ai})` }}
+                >
+                  {(user?.full_name || 'U').slice(0, 2).toUpperCase()}
+                </span>
+              )}
+              <span className="text-xs font-semibold max-w-[90px] truncate">{user?.full_name?.split(' ')[0]}</span>
+            </button>
+            <button
+              onClick={handleLogout}
+              className="w-9 h-9 rounded-full border flex items-center justify-center hover:opacity-80"
+              style={{ backgroundColor: 'var(--hs-surface-solid)', borderColor: 'var(--hs-border)', color: 'var(--hs-muted)' }}
+              title="Sign out"
+            >
+              <LogOut className="w-4 h-4" />
+            </button>
+          </div>
+        </div>
+
+        {/* Secondary Career Studio Sub-Bar */}
+        <div className="border-t" style={{ borderColor: 'var(--hs-border)', backgroundColor: 'var(--hs-surface-solid)' }}>
+          <div className="max-w-[1380px] mx-auto px-4 sm:px-6 h-11 flex items-center gap-1.5 overflow-x-auto no-scrollbar">
+            {studioLinks.map((item) => (
+              <NavLink
+                key={item.to}
+                to={item.to}
+                end={item.to === '/'}
+                className={({ isActive }) =>
+                  cn(
+                    'inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold whitespace-nowrap shrink-0 transition',
+                    isActive ? 'hs-btn-accent shadow-sm' : 'hover:opacity-80'
+                  )
+                }
+                style={({ isActive }) => (isActive ? {} : { color: 'var(--hs-muted)' })}
+              >
+                {item.icon}
+                <span>{item.label}</span>
+              </NavLink>
+            ))}
+            {isTabOn('saved') && (
+              <NavLink
+                to="/saved"
+                className={({ isActive }) =>
+                  cn(
+                    'lg:hidden inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold whitespace-nowrap shrink-0',
+                    isActive && 'hs-btn-accent'
+                  )
+                }
+                style={({ isActive }) => (isActive ? {} : { color: 'var(--hs-muted)' })}
+              >
+                <Bookmark className="w-3.5 h-3.5" /> Saved
+              </NavLink>
+            )}
+          </div>
+        </div>
+      </header>
+
+      {showProfileNudge && (
+        <div
+          className="border-b no-print"
+          style={{ backgroundColor: 'var(--hs-saffron-soft)', borderColor: 'var(--hs-border)' }}
+        >
+          <div className="max-w-[1380px] mx-auto px-4 sm:px-6 py-2 flex items-center justify-between gap-3 text-xs">
+            <div className="flex items-center gap-2 flex-wrap">
+              <strong style={{ color: 'var(--hs-ink)' }}>You can browse all jobs right away!</strong>
+              <span style={{ color: 'var(--hs-muted)' }}>
+                Profile {completionPct}% complete{!avatarSrc ? ' · No photo yet' : ''}. Update anytime for better matches.
+              </span>
+            </div>
+            <div className="flex items-center gap-2 shrink-0">
+              <button
+                onClick={() => nav('/profile')}
+                className="font-bold underline"
+                style={{ color: 'var(--hs-saffron)' }}
+              >
+                Update Profile &amp; Photo
+              </button>
+              <button onClick={() => setNudgeDismissed(true)} className="p-1 rounded hover:bg-black/5" title="Dismiss">
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      <main className="flex-1 max-w-[1380px] w-full mx-auto px-4 sm:px-6 py-6 hs-animate-page">
+        {isCurrentRouteDisabled ? (
+          <div className="hs-card p-10 text-center max-w-lg mx-auto my-8 space-y-3">
+            <ShieldAlert className="w-10 h-10 mx-auto" style={{ color: 'var(--hs-saffron)' }} />
+            <h2 className="text-xl font-extrabold">This tab is currently disabled</h2>
+            <p className="text-xs leading-relaxed" style={{ color: 'var(--hs-muted)' }}>
+              The Master Administrator has temporarily disabled this section in Candidate Marketplace settings.
+            </p>
+            <button onClick={() => nav('/')} className="px-4 py-2 rounded-lg text-xs font-bold hs-btn-accent">
+              Go Back to Home Hub
+            </button>
+          </div>
+        ) : children}
+      </main>
+
+      <AppFooter
+        portalLabel="Candidate Studio · Free"
+        variant="full"
+        columns={[
+          {
+            heading: 'Explore',
+            links: [
+              { label: 'Home Hub', to: '/' },
+              isTabOn('jobs') && { label: 'Explore Jobs', to: '/jobs' },
+              isTabOn('recommended') && { label: 'Recommended For You', to: '/recommended' },
+              isTabOn('saved') && { label: 'Saved Jobs', to: '/saved' },
+            ].filter(Boolean) as any[],
+          },
+          {
+            heading: 'Career Tools',
+            links: [
+              isTabOn('profile') && { label: 'My Profile', to: '/profile' },
+              isTabOn('resumes') && { label: 'Resume Manager', to: '/resumes' },
+              isTabOn('applications') && { label: 'My Applications', to: '/applications' },
+              isTabOn('resources') && { label: 'Career Hub', to: '/resources' },
+            ].filter(Boolean) as any[],
+          },
+          {
+            heading: 'Account',
+            links: [
+              isTabOn('interviews') && { label: 'Interviews', to: '/interviews' },
+              isTabOn('assessments') && { label: 'Assessments', to: '/assessments' },
+              { label: 'Notifications', to: '/notifications' },
+              isTabOn('settings') && { label: 'Privacy & MFA', to: '/settings' },
+            ].filter(Boolean) as any[],
+          },
+        ]}
+      />
+
+      {/* Mobile Native-Feel Bottom Tab Bar */}
+      <nav
+        className="md:hidden fixed bottom-0 inset-x-0 z-30 border-t backdrop-blur-xl px-2 py-1.5 flex justify-around no-print"
+        style={{ backgroundColor: 'color-mix(in srgb, var(--hs-surface-solid) 95%, transparent)', borderColor: 'var(--hs-border)' }}
+      >
+        {mobileTabs.map((t) => (
+          <NavLink
+            key={t.to}
+            to={t.to}
+            end={t.to === '/'}
+            className="flex flex-col items-center gap-0.5 px-3 py-1 rounded-xl text-[10px] font-semibold"
+            style={({ isActive }) => ({ color: isActive ? 'var(--hs-saffron)' : 'var(--hs-muted)' })}
+          >
+            {t.icon}
+            <span>{t.label}</span>
+          </NavLink>
+        ))}
+      </nav>
+
+      <CandidateThemeDrawer open={themeOpen} onClose={() => setThemeOpen(false)} />
+    </div>
+  );
+};
