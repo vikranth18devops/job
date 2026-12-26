@@ -2,7 +2,7 @@ import React, { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   Ban, Briefcase, Building2, Check, CheckCircle2, Circle, Clock, Copy, CreditCard,
-  ExternalLink, FileText, Globe, KeyRound, Lock, Mail, MapPin, Phone, ScrollText,
+  ExternalLink, Eye, EyeOff, FileText, Globe, KeyRound, Lock, Mail, MapPin, Phone, ScrollText,
   ShieldCheck, UserCheck, Users, X,
 } from 'lucide-react';
 import {
@@ -11,7 +11,7 @@ import {
 import { MasterAuthModal } from './MasterAuthModal';
 import { AdminCompanyCredentialsModal } from './AdminCompanyCredentialsModal';
 
-type DetailTab = 'overview' | 'credentials' | 'compliance' | 'team' | 'billing' | 'hiring';
+type DetailTab = 'overview' | 'dept_access' | 'hrms' | 'credentials' | 'compliance' | 'team' | 'billing' | 'hiring';
 
 const fmtDate = (iso?: string | null) => {
   if (!iso) return '—';
@@ -31,6 +31,7 @@ export const AdminCompanyDetailModal: React.FC<{
   const [tab, setTab] = useState<DetailTab>('overview');
   const [masterGate, setMasterGate] = useState<{ label: string; run: () => void } | null>(null);
   const [credsOpen, setCredsOpen] = useState(false);
+  const [hrmsCompUnlocked, setHrmsCompUnlocked] = useState(false);
   const qc = useQueryClient();
   const { toast } = useToast();
   const { user } = useAuth();
@@ -89,6 +90,8 @@ export const AdminCompanyDetailModal: React.FC<{
 
   const tabs: { id: DetailTab; label: string; icon: React.ReactNode; count?: number }[] = [
     { id: 'overview', label: 'Overview & Onboarding', icon: <Building2 className="w-3.5 h-3.5" /> },
+    { id: 'dept_access', label: 'Dept Teams & Access', icon: <ShieldCheck className="w-3.5 h-3.5" />, count: (data?.department_access?.departments || []).length },
+    { id: 'hrms', label: 'HRMS & Employees', icon: <UserCheck className="w-3.5 h-3.5" />, count: (data?.hrms?.employees || []).length },
     { id: 'credentials', label: 'Login Credentials', icon: <KeyRound className="w-3.5 h-3.5" />, count: (data?.members || []).length },
     { id: 'compliance', label: 'Compliance & Docs', icon: <FileText className="w-3.5 h-3.5" />, count: (data?.documents || []).length },
     { id: 'team', label: 'Team & Org', icon: <Users className="w-3.5 h-3.5" />, count: (data?.members || []).length },
@@ -215,6 +218,275 @@ export const AdminCompanyDetailModal: React.FC<{
               Failed to load company details.
             </div>
           )}
+
+          {data && tab === 'dept_access' && (() => {
+            const da = data.department_access;
+            const depts: any[] = da?.departments || [];
+            const sm = da?.summary || {};
+            const rl = da?.role_licenses || {};
+            return (
+              <div className="space-y-4">
+                <div className="grid grid-cols-2 sm:grid-cols-5 gap-2.5">
+                  {[
+                    { label: 'Departments', val: sm.total_departments ?? 0, color: '#2563EB' },
+                    { label: 'Subteams', val: sm.total_subteams ?? 0, color: '#7C3AED' },
+                    { label: 'IT Team', val: sm.it_members ?? 0, color: '#0891B2' },
+                    { label: 'HR Team', val: sm.hr_members ?? 0, color: '#059669' },
+                    { label: 'Active Logins', val: `${sm.active_accounts ?? 0}/${sm.total_accounts ?? 0}`, color: '#EA580C' },
+                  ].map((k) => (
+                    <div key={k.label} className="rounded-xl border p-3 text-center" style={{ backgroundColor: 'var(--hs-surface-alt)', borderColor: 'var(--hs-border)' }}>
+                      <div className="text-[10px] font-bold uppercase tracking-wider" style={{ color: 'var(--hs-muted)' }}>{k.label}</div>
+                      <div className="text-lg font-extrabold font-mono-num" style={{ color: k.color }}>{k.val}</div>
+                    </div>
+                  ))}
+                </div>
+
+                {rl.ta_director && rl.recruiter && (
+                  <Card className="p-3.5 flex flex-wrap items-center justify-between gap-2 text-xs" style={{ backgroundColor: 'var(--hs-surface-alt)' }}>
+                    <span className="font-bold">Licensed HR Seat Utilization ({da?.plan_name || 'Plan'}):</span>
+                    <div className="flex flex-wrap gap-2">
+                      <Badge tone="indigo">HS-OWN: {rl.company_owner?.used_seats ?? 0}/{rl.company_owner?.licensed_seats === -1 ? '∞' : rl.company_owner?.licensed_seats ?? 0}</Badge>
+                      <Badge tone="saffron">HS-TAD: {rl.ta_director?.used_seats ?? 0}/{rl.ta_director?.licensed_seats === -1 ? '∞' : rl.ta_director?.licensed_seats ?? 0}</Badge>
+                      <Badge tone="jade">HS-REC: {rl.recruiter?.used_seats ?? 0}/{rl.recruiter?.licensed_seats === -1 ? '∞' : rl.recruiter?.licensed_seats ?? 0}</Badge>
+                    </div>
+                  </Card>
+                )}
+
+                <div className="space-y-3">
+                  {depts.map((dept: any) => (
+                    <Card key={dept.id} className="p-4 space-y-3">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <span className="w-3 h-3 rounded-full" style={{ backgroundColor: dept.color || '#2563EB' }} />
+                          <h4 className="font-extrabold text-sm">{dept.name}</h4>
+                          <Badge tone="neutral">{dept.code}</Badge>
+                          {dept.kind === 'it' && <Badge tone="indigo">IT Team</Badge>}
+                          {dept.kind === 'hr' && <Badge tone="jade">HR Team · Licensed</Badge>}
+                        </div>
+                        <span className="text-[11px] font-semibold" style={{ color: 'var(--hs-muted)' }}>
+                          {dept.subteams_count} subteam(s) · {dept.members_count} account(s)
+                        </span>
+                      </div>
+
+                      <div className="space-y-2">
+                        {(dept.subteams || []).map((st: any) => (
+                          <div key={st.id} className="rounded-xl border p-3 space-y-2" style={{ backgroundColor: 'var(--hs-surface-alt)', borderColor: 'var(--hs-border)' }}>
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                              <div className="flex items-center gap-2 flex-wrap text-xs">
+                                <span className="font-extrabold">{st.name}</span>
+                                <span className="font-mono-num text-[10px] px-1.5 py-0.5 rounded bg-white border" style={{ borderColor: 'var(--hs-border)' }}>{st.code}</span>
+                                {st.is_licensed_ta && <Badge tone="saffron">Licensed TA</Badge>}
+                              </div>
+                              <span className="text-[10.5px]" style={{ color: 'var(--hs-muted)' }}>{st.members_count} member(s)</span>
+                            </div>
+
+                            {(st.members || []).length === 0 ? (
+                              <div className="text-[11px]" style={{ color: 'var(--hs-muted)' }}>No logins/employees assigned to this subteam yet.</div>
+                            ) : (
+                              <div className="space-y-1.5">
+                                {st.members.map((m: any) => (
+                                  <div key={m.member_id} className="rounded-lg bg-white border px-3 py-2 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs" style={{ borderColor: 'var(--hs-border)' }}>
+                                    <div className="min-w-0">
+                                      <div className="flex items-center gap-1.5 flex-wrap">
+                                        <strong className="truncate">{m.full_name}</strong>
+                                        <span style={{ color: 'var(--hs-muted)' }}>({m.email})</span>
+                                        <Badge tone={m.is_active ? 'jade' : 'rose'}>{m.is_active ? 'Active' : 'Disabled'}</Badge>
+                                        {m.license_key && <Badge tone="saffron">{m.license_key}</Badge>}
+                                        {m.is_department_login && <Badge tone="indigo">Dept Login</Badge>}
+                                      </div>
+                                      <div className="flex flex-wrap gap-1 mt-1">
+                                        <span className="text-[10px] font-bold mr-1" style={{ color: 'var(--hs-ink)' }}>{m.role_label} ·</span>
+                                        {(m.security_permissions || []).slice(0, 6).map((pc: string) => (
+                                          <span key={pc} className="font-mono-num text-[9.5px] px-1.5 py-0.5 rounded bg-slate-100 text-slate-700">{pc}</span>
+                                        ))}
+                                        {(m.security_permissions || []).length > 6 && (
+                                          <span className="text-[9.5px] font-bold px-1.5 py-0.5 rounded bg-slate-100">+{m.security_permissions.length - 6}</span>
+                                        )}
+                                      </div>
+                                    </div>
+                                    <div className="text-[10px] shrink-0 text-right" style={{ color: 'var(--hs-muted)' }}>
+                                      <div>Last login: {fmtDate(m.last_login_at)}</div>
+                                      <div>{m.permissions_count} perms</div>
+                                    </div>
+                                  </div>
+                                ))}
+                              </div>
+                            )}
+                          </div>
+                        ))}
+                      </div>
+                    </Card>
+                  ))}
+                </div>
+              </div>
+            );
+          })()}
+
+          {data && tab === 'hrms' && (() => {
+            const hrms = data.hrms;
+            const hs = hrms?.summary || {};
+            const emps: any[] = hrms?.employees || [];
+            const leaves: any[] = hrms?.leaves || [];
+            const runs: any[] = hrms?.payroll_runs || [];
+            const pols: any[] = hrms?.policies || [];
+            const hols: any[] = hrms?.holidays || [];
+            const fmtINR = (n?: number) => new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', maximumFractionDigits: 0 }).format(Number(n || 0));
+            const maskMoney = (n?: number) => (hrmsCompUnlocked ? fmtINR(n) : '₹ ••••••');
+            const toggleAdminCtc = () => {
+              if (hrmsCompUnlocked) {
+                setHrmsCompUnlocked(false);
+              } else {
+                requireMaster(`Reveal Annual CTC & Payroll for ${c.name}`, () => setHrmsCompUnlocked(true));
+              }
+            };
+            return (
+              <div className="space-y-4">
+                <div className="grid grid-cols-2 sm:grid-cols-5 gap-2.5">
+                  {[
+                    { label: 'Employees', val: `${hs.active_employees ?? 0}/${hs.total_employees ?? 0}`, color: '#2563EB' },
+                    { label: 'Present Today', val: `${hs.present_today ?? 0} (${hs.wfh_today ?? 0} WFH)`, color: '#059669' },
+                    { label: 'Pending Leaves', val: hs.pending_leaves ?? 0, color: '#EA580C' },
+                    { label: 'Monthly Payroll', val: maskMoney(hs.total_monthly_payroll), color: '#7C3AED', isMoney: true },
+                    { label: 'Assets / OKRs', val: `${hs.assigned_assets ?? 0} / ${hs.avg_okr_progress ?? 0}%`, color: '#0891B2' },
+                  ].map((k: any) => (
+                    <div key={k.label} className="rounded-xl border p-3 text-center" style={{ backgroundColor: 'var(--hs-surface-alt)', borderColor: 'var(--hs-border)' }}>
+                      <div className="text-[10px] font-bold uppercase tracking-wider flex items-center justify-center gap-1" style={{ color: 'var(--hs-muted)' }}>
+                        {k.label}
+                        {k.isMoney && (
+                          <button type="button" onClick={toggleAdminCtc}>{hrmsCompUnlocked ? <Eye className="w-3 h-3 text-emerald-600" /> : <EyeOff className="w-3 h-3" />}</button>
+                        )}
+                      </div>
+                      <div className="text-sm sm:text-base font-extrabold font-mono-num truncate mt-0.5" style={{ color: k.color }}>{k.val}</div>
+                    </div>
+                  ))}
+                </div>
+
+                {/* Employee HRMS Table */}
+                <Card className="p-0 overflow-hidden">
+                  <div className="px-4 py-3 border-b flex flex-wrap items-center justify-between gap-2" style={{ borderColor: 'var(--hs-border)' }}>
+                    <h4 className="font-extrabold text-sm">Employee HRMS Records ({emps.length})</h4>
+                    <div className="flex items-center gap-2">
+                      <span className="text-[11px] font-semibold" style={{ color: 'var(--hs-muted)' }}>CTC Pool: {maskMoney(hs.total_annual_ctc)}</span>
+                      <Button size="sm" variant={hrmsCompUnlocked ? 'jade' : 'outline'} onClick={toggleAdminCtc}>
+                        {hrmsCompUnlocked ? <Eye className="w-3 h-3" /> : <EyeOff className="w-3 h-3" />}
+                        {hrmsCompUnlocked ? 'Hide CTC' : 'Unlock CTC'}
+                      </Button>
+                    </div>
+                  </div>
+                  <table className="w-full table-fixed text-xs text-left border-collapse">
+                    <thead>
+                      <tr className="border-b uppercase text-[10px] font-bold" style={{ color: 'var(--hs-muted)', borderColor: 'var(--hs-border)', backgroundColor: 'var(--hs-surface-alt)' }}>
+                        <th className="px-3 py-2 w-[12%]">Emp ID</th>
+                        <th className="px-2 py-2 w-[25%]">Employee</th>
+                        <th className="px-2 py-2 w-[16%]">Department</th>
+                        <th className="px-2 py-2 w-[14%]">Type / Joined</th>
+                        <th className="px-2 py-2 w-[17%] text-right">
+                          <button type="button" onClick={toggleAdminCtc} className="inline-flex items-center gap-1 uppercase font-bold">
+                            Annual CTC {hrmsCompUnlocked ? <Eye className="w-3 h-3 text-emerald-600" /> : <EyeOff className="w-3 h-3" />}
+                          </button>
+                        </th>
+                        <th className="px-3 py-2 w-[16%] text-center">Status</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y" style={{ borderColor: 'var(--hs-border)' }}>
+                      {emps.map((e: any) => (
+                        <tr key={e.member_id}>
+                          <td className="px-3 py-2.5 font-mono-num font-bold">{e.employee_code}</td>
+                          <td className="px-2 py-2.5 min-w-0">
+                            <div className="font-bold truncate">{e.full_name}</div>
+                            <div className="text-[10px] truncate" style={{ color: 'var(--hs-muted)' }}>{e.title}</div>
+                          </td>
+                          <td className="px-2 py-2.5 truncate">{e.department_name}</td>
+                          <td className="px-2 py-2.5">
+                            <div className="truncate">{e.employment_type}</div>
+                            <div className="text-[10px] font-mono-num" style={{ color: 'var(--hs-muted)' }}>{e.date_of_joining}</div>
+                          </td>
+                          <td className="px-2 py-2.5 text-right font-mono-num font-bold">
+                            <button type="button" onClick={toggleAdminCtc} className="inline-flex items-center gap-1">
+                              <span>{maskMoney(e.base_salary_annual)}</span>
+                              {!hrmsCompUnlocked && <EyeOff className="w-3 h-3 opacity-60" />}
+                            </button>
+                          </td>
+                          <td className="px-3 py-2.5 text-center"><Badge tone={e.is_active ? 'jade' : 'rose'}>{e.probation_status}</Badge></td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </Card>
+
+                {/* Keka Summary Row */}
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 text-xs">
+                  <Card className="p-3 text-center"><div className="text-[10px] font-bold uppercase" style={{ color: 'var(--hs-muted)' }}>Expenses Pending</div><div className="font-mono-num font-extrabold text-sm">{hs.pending_expenses ?? 0} ({fmtINR(hs.pending_expenses_amount)})</div></Card>
+                  <Card className="p-3 text-center"><div className="text-[10px] font-bold uppercase" style={{ color: 'var(--hs-muted)' }}>Timesheet Hours</div><div className="font-mono-num font-extrabold text-sm">{hs.timesheet_hours ?? 0} hrs</div></Card>
+                  <Card className="p-3 text-center"><div className="text-[10px] font-bold uppercase" style={{ color: 'var(--hs-muted)' }}>Open HR/IT Tickets</div><div className="font-mono-num font-extrabold text-sm">{hs.open_tickets ?? 0}</div></Card>
+                  <Card className="p-3 text-center"><div className="text-[10px] font-bold uppercase" style={{ color: 'var(--hs-muted)' }}>OKRs / Goals</div><div className="font-mono-num font-extrabold text-sm">{hs.total_okrs ?? 0} ({hs.avg_okr_progress ?? 0}%)</div></Card>
+                </div>
+
+                {/* Leave Requests + Payroll Summary */}
+                <div className="grid sm:grid-cols-2 gap-4">
+                  <Card className="p-4 space-y-2.5">
+                    <h4 className="font-extrabold text-sm">Recent Leave Requests ({leaves.length})</h4>
+                    {leaves.length === 0 ? (
+                      <div className="text-xs" style={{ color: 'var(--hs-muted)' }}>No leave requests recorded.</div>
+                    ) : (
+                      <div className="space-y-2">
+                        {leaves.slice(0, 5).map((lv: any) => (
+                          <div key={lv.id} className="p-2.5 rounded-xl border text-xs flex items-center justify-between gap-2" style={{ backgroundColor: 'var(--hs-surface-alt)', borderColor: 'var(--hs-border)' }}>
+                            <div className="min-w-0">
+                              <div className="font-bold truncate">{lv.full_name} · {formatLabel(lv.leave_type)}</div>
+                              <div className="text-[10.5px] font-mono-num" style={{ color: 'var(--hs-muted)' }}>{lv.start_date} → {lv.end_date} ({lv.days}d)</div>
+                            </div>
+                            <Badge tone={lv.status === 'approved' ? 'jade' : lv.status === 'rejected' ? 'rose' : 'saffron'}>{formatLabel(lv.status)}</Badge>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </Card>
+
+                  <Card className="p-4 space-y-2.5">
+                    <h4 className="font-extrabold text-sm">Payroll Runs ({runs.length})</h4>
+                    {runs.length === 0 ? (
+                      <div className="text-xs" style={{ color: 'var(--hs-muted)' }}>No payroll runs generated yet.</div>
+                    ) : (
+                      <div className="space-y-2">
+                        {runs.slice(0, 4).map((r: any) => (
+                          <div key={r.id} className="p-2.5 rounded-xl border text-xs flex items-center justify-between gap-2" style={{ backgroundColor: 'var(--hs-surface-alt)', borderColor: 'var(--hs-border)' }}>
+                            <div>
+                              <div className="font-extrabold font-mono-num">{r.month} · {r.employee_count} emp</div>
+                              <div className="text-[10.5px]" style={{ color: 'var(--hs-muted)' }}>Net: <strong>{maskMoney(r.total_net)}</strong> · Deductions: {maskMoney(r.total_deductions)}</div>
+                            </div>
+                            <Badge tone={r.status === 'paid' ? 'jade' : r.status === 'processed' ? 'indigo' : 'saffron'}>{formatLabel(r.status)}</Badge>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </Card>
+                </div>
+
+                {/* Policies & Holidays */}
+                <div className="grid sm:grid-cols-2 gap-4 text-xs">
+                  <Card className="p-4 space-y-2">
+                    <h4 className="font-extrabold text-sm">Active HR Policies ({pols.length})</h4>
+                    {pols.map((p: any) => (
+                      <div key={p.id} className="flex items-center justify-between gap-2 py-1 border-b last:border-0" style={{ borderColor: 'var(--hs-border)' }}>
+                        <span className="font-semibold truncate">{p.title}</span>
+                        <Badge tone="indigo">{p.category}</Badge>
+                      </div>
+                    ))}
+                  </Card>
+                  <Card className="p-4 space-y-2">
+                    <h4 className="font-extrabold text-sm">Holiday Calendar ({hols.length})</h4>
+                    {hols.slice(0, 6).map((h: any) => (
+                      <div key={h.id} className="flex items-center justify-between gap-2 py-1 border-b last:border-0" style={{ borderColor: 'var(--hs-border)' }}>
+                        <span className="font-semibold truncate">{h.name}</span>
+                        <span className="font-mono-num text-[10.5px]" style={{ color: 'var(--hs-muted)' }}>{h.date}</span>
+                      </div>
+                    ))}
+                  </Card>
+                </div>
+              </div>
+            );
+          })()}
 
           {data && tab === 'credentials' && (() => {
             const loginUrl = data.employer_login_url || 'http://127.0.0.1:5194/login';

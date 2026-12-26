@@ -12,6 +12,7 @@ import {
 import { DepartmentsManager } from '../components/DepartmentsManager';
 import { CandidateDetailDrawer } from '../components/CandidateDetailDrawer';
 import { CreateLicensedMemberModal } from '../components/CreateLicensedMemberModal';
+import { CompanyOrgStructureTab } from '../components/CompanyOrgStructureTab';
 
 export const CompanyProfilePage: React.FC = () => {
   const { toast } = useToast();
@@ -31,7 +32,7 @@ export const CompanyProfilePage: React.FC = () => {
     { code: 'CR', label: 'Custom Roles', count: teamMembers.filter((m) => !['employer_owner', 'employer_admin', 'hr_manager', 'hiring_manager', 'recruiter', 'interviewer'].includes(m.role_code)).length, color: '#D97706' },
   ];
 
-  const [tab, setTab] = useState<'overview' | 'owner' | 'employees' | 'culture' | 'legal' | 'locations'>('overview');
+  const [tab, setTab] = useState<'overview' | 'owner' | 'employees' | 'org' | 'culture' | 'legal' | 'locations'>('overview');
   const [empSearch, setEmpSearch] = useState('');
   const [empRoleFilter, setEmpRoleFilter] = useState('');
   const [empDeptFilter, setEmpDeptFilter] = useState('');
@@ -325,6 +326,7 @@ export const CompanyProfilePage: React.FC = () => {
             ['overview', 'Overview & Mandatory *'],
             ['owner', 'Owner & Leadership'],
             ['employees', `Employees (${teamMembers.length})`],
+            ['org', 'Roles · Channels · Levels'],
             ['culture', 'Culture & Benefits'],
             ['legal', `Legal & Verification (${(c.documents || []).length})`],
             ['locations', `Branches & Depts (${(c.branches || []).length + (c.departments || []).length})`],
@@ -652,6 +654,14 @@ export const CompanyProfilePage: React.FC = () => {
             </div>
           </Card>
         </div>
+      )}
+
+      {/* TAB: ROLES, CHANNELS, DEPARTMENTS & LEVELS */}
+      {tab === 'org' && (
+        <CompanyOrgStructureTab
+          members={teamMembers}
+          roleLicenses={teamQ.data?.data?.role_licenses}
+        />
       )}
 
       {/* TAB: EMPLOYEES DIRECTORY */}

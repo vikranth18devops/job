@@ -16,7 +16,7 @@
 │   │   ├── models/              # auth, candidate, employer, job, application, billing, etc.
 │   │   ├── auth/                # registration, login, OTP, OAuth (Google/LinkedIn), MFA, sessions
 │   │   ├── candidates/          # profile, photo/cover upload, experiences, resumes/cover letters, theme prefs
-│   │   ├── employers/           # company profile, logo/cover, branches, departments CRUD, team, custom roles, offer templates
+│   │   ├── employers/           # company profile, org-structure, dept_access, hrms, departments CRUD, team, custom roles, offer templates
 │   │   ├── jobs/                # public & employer jobs CRUD, auto ref ID, plan-aware scheduling, global theme
 │   │   ├── applications/        # apply, withdraw, timeline, email + document pack dispatch & attachments
 │   │   ├── ats/                 # Kanban pipeline, stage moves, notes, tags, candidate search & full profile detail
@@ -26,10 +26,11 @@
 │   │   └── ...                  # assessments, billing, payments, notifications, analytics, ai, integrations, support
 │   └── tests/test_hiresphere.py # 36 automated Pytest integration tests (all passing)
 ├── frontend/
-│   ├── shared-ui/               # ThemeProvider, PortalShell, CompanyLogo, TechStackLogo, primitives, theme.css
+│   ├── shared-ui/               # ThemeProvider, PortalShell (real license badge), CompanyLogo, TechStackLogo, primitives, theme.css
 │   ├── candidate-portal/        # Port 5193 — Public Marketplace + Candidate Studio
-│   ├── employer-portal/         # Port 5194 — Employer ATS Studio
-│   └── admin-portal/            # Port 5195 — Master Super Admin Command Center
+│   ├── employer-portal/         # Port 5194 — Employer Admin / HR & ATS Studio
+│   ├── admin-portal/            # Port 5195 — Master Super Admin Command Center
+│   └── employee-portal/         # Port 5196 — Dedicated Employee Self-Service (ESS) HRMS Portal
 └── docs/
     ├── plans-and-monetization.md
     └── HIRESPHERE_SINGLE_CONTEXT.md
@@ -39,18 +40,27 @@
 
 ## 2. Live Local URLs & Seed Credentials
 
-| Service | URL |
-|---|---|
-| **Backend API** (FastAPI / Uvicorn) | `http://127.0.0.1:8020` (Swagger: `/docs`) |
-| **Candidate Marketplace & Studio** | `http://127.0.0.1:5193/` |
-| **Employer ATS Studio** | `http://127.0.0.1:5194/` |
-| **Master Super Admin** | `http://127.0.0.1:5195/` |
+| Service | Base URL | Login URL | Direct Key URLs |
+|---|---|---|---|
+| **Backend API** (FastAPI / Uvicorn) | `http://127.0.0.1:8020` | — | Swagger: `http://127.0.0.1:8020/docs` |
+| **Candidate Marketplace & Studio** | `http://127.0.0.1:5193/` | `http://127.0.0.1:5193/login` | `/jobs`, `/dashboard`, `/applications`, `/profile`, `/resumes`, `/resources`, `/settings` |
+| **Employer Admin / HR & ATS Studio** | `http://127.0.0.1:5194/` | `http://127.0.0.1:5194/login` | `/analytics`, `/jobs`, `/pipeline`, `/team`, `/department-teams`, `/hrms`, `/company`, `/offer-templates` |
+| **Master Super Admin** | `http://127.0.0.1:5195/` | `http://127.0.0.1:5195/login` | `/employers`, `/employers/onboard`, `/jobs`, `/candidates`, `/licenses`, `/monetization`, `/theme` |
+| **Employee HRMS Portal (ESS)** | `http://127.0.0.1:5196/` | `http://127.0.0.1:5196/login` | `/me`, `/profile`, `/attendance`, `/leaves`, `/timesheets`, `/payroll`, `/expenses`, `/okrs`, `/assets`, `/helpdesk`, `/policies` |
 
 **Default local dev password for all seed accounts:** `HireSphere@2026!`
 - **Master Super Admin (`MASTER`):** `admin@hiresphere.in`
 - **Moderator (non-Master):** `moderator@hiresphere.in`
 - **Candidate:** `candidate@hiresphere.in`
-- **Employer Owner (KalaVeda Technologies):** `employer@kalaveda.example.in`
+- **Employer Owner (KalaVeda Technologies · `KAL1`):** `employer@kalaveda.example.in`
+- **Employer Admin:** `admin@kalaveda.example.in`
+- **HR Manager:** `hr@kalaveda.example.in`
+- **Recruiter:** `recruiter@kalaveda.example.in`
+- **Hiring Manager:** `hm@kalaveda.example.in`
+- **Interviewer:** `interviewer@kalaveda.example.in`
+- **Employee HRMS (`KAL1-E007` · Azure DevOps Manager · IT Team):** `vikranth.sunkarpally@kalaveda.example.in` *(password-protected Annual CTC & Payslip unlock uses this same password)*
+
+> **CORS Origins (Backend `8020`):** Includes `localhost`/`127.0.0.1` for ports `5193`, `5194`, `5195`, `5196`, `5173`, `5174`, `5175`.
 
 ---
 
@@ -66,21 +76,39 @@
 - `/resources` — Career Hub (Companies, Referrals, Reviews, Campus Drives).
 - `/settings` — Outlook-style left-sidebar Settings incl. **personal Theme Preferences** (saved per logged-in candidate; OS light/dark/system sync) + Security/MFA/Sessions/DPDP Privacy.
 
-### Employer ATS Studio (`:5194`)
-- `/` — 4-view **Company Dashboard** (`Command` default, `Bento`, `Minimal`, `Executive`) live-synced with company cover photo, logo, code, owner, and employee strength.
-- `/analytics` — Real DB-backed hiring funnel, source breakdown, work-mode mix, job & recruiter performance.
+### Employer Admin / HR & ATS Studio (`http://127.0.0.1:5194`)
+- `/` — Balanced **`Studio`** default Dashboard (`Studio`, `Analytics`, `Minimal`, `Executive`) with split cover/solid-white identity header, 4 KPI tiles, equal-height 3-column velocity/license/launchpad row, and **paginated Top Job Performance** ledger (backend returns all jobs).
+- `/analytics` — Redesigned **Recruitment Analytics** (`Overview`, interactive **`Funnel & Stages`** with step-by-step flow & clickable stage inspector, `Jobs Ledger`, `Team Productivity`), 6-tile KPI strip, fixed `Offer/Stage` chart labels, and searchable/paginated ledgers.
 - `/jobs` & `/jobs/new` — Minimal ledger + full CRUD (`View`, `Edit`, `Publish/Unpublish`, `Duplicate`, `Extend +30d`, `Featured`, `CSV Export`, `Delete`) + **auto-generated Company Code Job Ref IDs** + **plan-aware scheduling**.
 - `/applications` & `/pipeline` — Drag-and-drop Kanban Board/List + table with **Mail / Offer Pack** button right beside every stage selector (template presets, **watermarked Draft Preview**, **clean un-watermarked original dispatch**, custom file attachments, sent history, print/save PDF).
 - `/candidates` — Privacy-preserving Candidate Search (Cards/Table) opening a **full Candidate Profile Drawer** (experiences, education, skills, projects, certs, preferences, resumes).
-- `/team` — 5-tab Team Management: **`Org Flow`** (Microsoft Teams-style vertical chart), **`Levels`** (L1–L5/CR), **`Departments (N)`** (full CRUD + head of dept + staffing goal + bulk assign/reassign + per-dept Roles & Responsibilities + L1–L5 Portal Matrix), **`Flat Table`**, and **`Custom Roles (N)`** CRUD.
-- `/company` — 5-tab Company Profile (`Overview & Mandatory *`, `Owner & Leadership`, `Culture & Benefits`, `Legal & Verification`, `Branches & Depts`) with **logo & background cover upload** and live dashboard sync.
-- `/offers` & `/onboarding` — Offer release **auto-creates a Team Management member** (updated on acceptance) and **permanently saves an immutable Offer Copy in the Candidate Portal**.
-- `/offer-templates` *(Sidebar label: **`Templates`**)* — Per-company **10-page MNC Offer Letter Pack Studio** (appointment conditions, BGV, probation, comp/benefits, leave, NDA/IP, POSH/ethics, DPDP/InfoSec, **Annexure A Terms & Conditions**, **Annexure B INR Salary Breakup**, **Draw/Upload HR Signature & Company Owner Signature**, watermarked preview & clean 10-page PDF).
+- `/team` — 5-tab Team Management: **`Org Flow`**, **`Levels`**, **`Departments (N)`**, **`Flat Table`**, and **`Custom Roles (N)`**.
+- `/department-teams` — Dedicated **Departments & Access** console: auto-seeded **IT Team** (Infra, IAM, Helpdesk, Data) & **HR Team** (license-controlled TA/Recruiters, HR Ops, Onboarding, L&D) + custom departments/subteams, **separate department login credentials**, real RBAC + department **Security Permissions Matrix**, password reset, active/suspend toggle, and revoke — **synced live to Master Admin**.
+- `/hrms` — **Keka-style HRMS Suite** (11 tabs: `Home`, `Employees`, `Attendance`, `Leaves`, `Payroll`, `Timesheets`, `Expenses`, `Assets`, `OKRs`, `Helpdesk`, `Policies`) with **Web Clock-In/Out**, **password-protected Annual CTC & Payroll masking** (`EyeOff` → real bcrypt password verification), printable payslips — **synced live to Master Admin**.
+- `/company` — Company Profile incl. **`Employees (N)`** and **`Roles · Channels · Levels`** tabs with **logo & background cover upload**.
+- `/offers` & `/onboarding` — Offer release **auto-creates a Team Management member** and **permanently saves an immutable Offer Copy in the Candidate Portal**.
+- `/offer-templates` *(Sidebar label: **`Templates`**)* — Per-company **10-page MNC Offer Letter Pack Studio** with HR & Owner signatures.
 - `/licenses`, `/billing`, `/integrations`, `/settings`.
+- *Role Gate:* Non-admin employee roles (`it_admin`, `it_security`, `it_helpdesk`, `hr_ops`, `employee`, `interviewer`) on `:5194` see **only `HRMS`** and are redirected to `/hrms` (with server-side self-service scoping in `GET /api/v1/employers/hrms`).
 
-### Master Super Admin Command Center (`:5195`)
+### Employee HRMS Portal — Dedicated ESS (`http://127.0.0.1:5196`)
+- Standalone MNC **Employee Self-Service (ESS)** portal with animated hero mesh, pulsing live work-timer ring, smooth entrance transitions, and zero ATS/Admin menus.
+- `/login` — Dedicated Employee HRMS sign-in (with link to Employer Admin Portal `http://127.0.0.1:5194/login`).
+- `/me` — **My Dashboard** (Web Clock-In/Out `Office / WFH`, Announcements, Quick Actions, Leave Balances, Holidays, OKR snapshot).
+- `/profile` — MNC Employee ID Card, employment details, masked KYC/PAN/Bank last 4, password-gated **Annual CTC**, and printable Snapshot.
+- `/attendance` — Shift info, Office/WFH check-in, and attendance register.
+- `/leaves` — Quota cards, **Apply Leave** modal, and request history.
+- `/timesheets` — Project/task hours logger.
+- `/payroll` — **Password-gated `Annual CTC`, `Gross`, `Deductions`, `Net Take-Home`** (`EyeOff` → real bcrypt check), Salary Structure Donut, and printable **Payslips**.
+- `/expenses` — Submit reimbursement claims & track payouts.
+- `/okrs` — Quarterly goals with animated progress bars & quick updates.
+- `/assets` — Assigned IT hardware cards + Report Issue shortcut.
+- `/helpdesk` — Raise `IT Support`, `Payroll Query`, `Leave Correction`, `Letter Request`, or `Asset Issue` tickets.
+- `/policies` — Searchable HR Policy Library & 2026 Holiday Calendar.
+
+### Master Super Admin Command Center (`http://127.0.0.1:5195`)
 - `/` — Real DB platform KPIs + mock data enable/disable switch.
-- `/employers` — Compact **Employers & Verification Queue** strictly gated by **`MASTER` role + password confirmation modal** (`admin@hiresphere.in` / dev password pill with Eye & Copy beside `MASTER Authorized`). Includes **Company Login Credentials Console** (list accounts, Generate/Custom password, View session password / honest bcrypt status, Resend 24h reset token, Revoke sessions, Suspend/Reactivate).
+- `/employers` — Zero-scroll **Employers & Verification Queue** strictly gated by **`MASTER` role + password confirmation modal**. Company detail modal includes **`Overview & Onboarding`**, **`Dept Teams & Access`** (live IT/HR/subteam tree & security permissions), **`HRMS & Employees`** (live employees, password-gated CTC mask, leaves, payroll, expenses, assets, OKRs, tickets), **`Login Credentials`** (Generate/View/Reset/Revoke/Suspend), **`Compliance & Docs`**, **`Team & Org`**, **`Licenses & Billing`**, and **`Hiring & Audit`**.
 - `/employers/onboard` — Dedicated 4-step **Provisioning Studio** (`Identity & Brand`, `HQ/Culture/Legal`, `Owner Account`, `Verify & License`) with live company card preview, checklist, and post-onboarding Login & License Card copy.
 - `/candidates`, `/jobs` — Filterable by company, tech stack, experience, and status.
 - `/licenses`, `/monetization`, `/ai`, `/integrations`, `/support`, `/roles`, `/audit`, `/cms`, `/candidate-tabs`, `/theme` *(Global Design Studio — strictly Admin-only!)*, `/taxonomy`, `/notifications`, `/settings`.
@@ -116,6 +144,10 @@ Additional per-user / per-company metadata uses `PlatformSetting`:
 - `offer_templates:{company_id}` — Company 10-page MNC offer templates + HR & Owner signatures.
 - `app_emails:{application_id}` — Sent candidate email & document pack history.
 - `candidate_offer_copy:{user_id}:{offer_id}` — Immutable candidate copy of released/accepted offer packs.
+- `company_org_structure:{company_id}` — Company channels & career levels.
+- `dept_access_tree:{company_id}` — IT Team, HR Team, custom departments & subteams hierarchy.
+- `dept_login_meta:{company_id}:{member_id}` — Separate department login metadata & security permissions.
+- `hrms_employees:{company_id}`, `hrms_attendance:{company_id}`, `hrms_leaves:{company_id}`, `hrms_payroll:{company_id}`, `hrms_policies:{company_id}`, `hrms_expenses:{company_id}`, `hrms_assets:{company_id}`, `hrms_okrs:{company_id}`, `hrms_timesheets:{company_id}`, `hrms_tickets:{company_id}`, `hrms_announcements:{company_id}`, `hrms_clock:{company_id}` — Full HRMS state synced between Employer ATS (`:5194`), Employee HRMS (`:5196`), and Master Admin (`:5195`).
 
 ---
 

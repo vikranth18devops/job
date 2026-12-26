@@ -301,7 +301,7 @@ def employer_dashboard(auth: AuthContext = Depends(require_permission("company:v
         "stage_breakdown": [{"stage": k, "count": v} for k, v in stage_counts.items()],
         "jobs_performance": [
             {"id": j.id, "title": j.title, "status": j.status, "views": j.views_count, "applications": j.applications_count}
-            for j in jobs[:8]
+            for j in jobs
         ],
         "entitlements": ents,
     })
@@ -1503,3 +1503,187 @@ def delete_offer_template(
     log_audit(db, "offer_template.deleted", "offer_template", template_id, auth=auth, company_id=cid)
     db.commit()
     return ok({"id": template_id}, "Offer template deleted")
+
+
+# ── Company Profile: Roles, Channels, Departments & Levels ──
+
+class OrgChannelIn(BaseModel):
+    id: str
+    name: str
+    channel_type: str = "hiring"  # hiring | leadership | operations | campus | announcements
+    visibility: str = "public"    # public | private
+    department_name: Optional[str] = None
+    description: Optional[str] = None
+    member_count: int = 0
+
+
+class OrgLevelIn(BaseModel):
+    id: str
+    code: str
+    name: str
+    description: Optional[str] = None
+    color: str = "#2563EB"
+    role_codes: list[str] = []
+
+
+class OrgStructureUpdateIn(BaseModel):
+    channels: Optional[list[OrgChannelIn]] = None
+    levels: Optional[list[OrgLevelIn]] = None
+
+
+def _org_structure_key(company_id: str) -> str:
+    return f"company_org_structure:{company_id}"
+
+
+def _default_org_structure(company_name: str) -> dict:
+    from app.core.types import new_uuid
+    return {
+        "channels": [
+            {
+                "id": new_uuid(),
+                "name": "#announcements",
+                "channel_type": "announcements",
+                "visibility": "public",
+                "department_name": "All Company",
+                "description": f"Official updates, hiring milestones & policy notices across {company_name}.",
+                "member_count": 0,
+            },
+            {
+                "id": new_uuid(),
+                "name": "#ta-leadership",
+                "channel_type": "leadership",
+                "visibility": "private",
+                "department_name": "Talent",
+                "description": "Executive hiring approvals, license allocation & weekly funnel reviews.",
+                "member_count": 0,
+            },
+            {
+                "id": new_uuid(),
+                "name": "#engineering-hiring",
+                "channel_type": "hiring",
+                "visibility": "public",
+                "department_name": "Engineering",
+                "description": "Calibration syncs, interview feedback reminders & urgent engineering requisitions.",
+                "member_count": 0,
+            },
+            {
+                "id": new_uuid(),
+                "name": "#offer-approvals",
+                "channel_type": "operations",
+                "visibility": "private",
+                "department_name": "People & HR",
+                "description": "CTC sign-offs, Annexure A/B checks & final offer dispatch coordination.",
+                "member_count": 0,
+            },
+            {
+                "id": new_uuid(),
+                "name": "#campus-drives",
+                "channel_type": "campus",
+                "visibility": "public",
+                "department_name": "Talent",
+                "description": "University placement drives, internship cohorts & assessment schedules.",
+                "member_count": 0,
+            },
+        ],
+        "levels": [
+            {
+                "id": new_uuid(),
+                "code": "L1",
+                "name": "Executive Leadership",
+                "description": "Company Owners & Workspace Admins — billing, seats, branding, compliance & approvals.",
+                "color": "#F97316",
+                "role_codes": ["employer_owner", "employer_admin"],
+            },
+            {
+                "id": new_uuid(),
+                "code": "L2",
+                "name": "TA & People Leadership",
+                "description": "TA Directors & HR Managers — create Recruiters, offers, onboarding & department goals.",
+                "color": "#059669",
+                "role_codes": ["ta_director", "hr_manager"],
+            },
+            {
+                "id": new_uuid(),
+                "code": "L3",
+                "name": "Hiring Managers",
+                "description": "Department Leads — requisitions, shortlisting, calibration & final hiring sign-off.",
+                "color": "#7C3AED",
+                "role_codes": ["hiring_manager"],
+            },
+            {
+                "id": new_uuid(),
+                "code": "L4",
+                "name": "Talent Acquisition",
+                "description": "Recruiters — job publishing, sourcing, screening, pipeline & candidate communication.",
+                "color": "#2563EB",
+                "role_codes": ["recruiter"],
+            },
+            {
+                "id": new_uuid(),
+                "code": "L5",
+                "name": "Interview Panel",
+                "description": "Interviewers — technical/domain evaluations, feedback & structured scorecards.",
+                "color": "#0F172A",
+                "role_codes": ["interviewer"],
+            },
+        ],
+    }
+
+
+def _load_or_seed_org_structure(db: Session, cid: str) -> tuple[PlatformSetting, dict]:
+    key = _org_structure_key(cid)
+    ps = db.query(PlatformSetting).filter_by(key=key).first()
+    if ps and isinstance(ps.value_json, dict) and ("channels" in ps.value_json or "levels" in ps.value_json):
+        return ps, dict(ps.value_json)
+    c = db.query(Company).filter_by(id=cid).first()
+    seeded = _default_org_structure(c.name if c else "Company")
+    if ps:
+        ps.value_json = seeded
+    else:
+        ps = PlatformSetting(
+            key=key,
+            category="company_org",
+            value_json=seeded,
+            description="Company profile channels and career/authority levels",
+        )
+        db.add(ps)
+    db.commit()
+    return ps, seeded
+
+
+@router.get("/company/org-structure")
+def get_company_org_structure(
+    auth: AuthContext = Depends(require_permission("company:view")),
+    db: Session = Depends(get_db),
+):
+    cid = _require_company_id(auth)
+    _, data = _load_or_seed_org_structure(db, cid)
+    return ok(data)
+
+
+@router.put("/company/org-structure")
+def update_company_org_structure(
+    payload: OrgStructureUpdateIn,
+    auth: AuthContext = Depends(require_permission("company:manage")),
+    db: Session = Depends(get_db),
+):
+    cid = _require_company_id(auth)
+    ps, current = _load_or_seed_org_structure(db, cid)
+    if payload.channels is not None:
+        current["channels"] = [ch.model_dump() for ch in payload.channels]
+    if payload.levels is not None:
+        current["levels"] = [lv.model_dump() for lv in payload.levels]
+    ps.value_json = current
+    log_audit(
+        db, "company.org_structure.updated", "company", cid, auth=auth, company_id=cid,
+        new_value={"channels": len(current.get("channels", [])), "levels": len(current.get("levels", []))},
+    )
+    db.commit()
+    return ok(current, "Organization structure updated")
+
+
+from app.employers.department_access import dept_access_router as _dept_access_router  # noqa: E402
+from app.employers.hrms import hrms_router as _hrms_router  # noqa: E402
+
+router.include_router(_dept_access_router)
+router.include_router(_hrms_router)

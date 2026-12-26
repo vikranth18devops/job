@@ -167,6 +167,33 @@ def _serialize_user(ctx: AuthContext, db: Session | None = None) -> dict:
             if cm and cm.department_id:
                 dept = db.query(Department).filter_by(id=cm.department_id).first()
                 dept_name = dept.name if dept else None
+            # Attach real company license & plan info for sidebar badge
+            plan_code = "free"
+            plan_name = "Free Plan"
+            license_key = None
+            license_status = None
+            license_tier = None
+            user_license_key = None
+            try:
+                from app.core.entitlements import get_company_entitlements
+                from app.core.licensing import get_active_company_license
+                from app.models import License
+
+                ents = get_company_entitlements(db, comp.id)
+                plan_code = ents.get("plan_code") or "free"
+                plan_name = ents.get("plan_name") or "Free Plan"
+                comp_lic = get_active_company_license(db, comp.id)
+                if comp_lic:
+                    license_key = comp_lic.license_key
+                    license_status = comp_lic.status
+                    license_tier = comp_lic.tier
+                    if comp_lic.plan_name:
+                        plan_name = comp_lic.plan_name
+                user_lic = db.query(License).filter_by(company_id=comp.id, user_id=u.id, status="active").first()
+                if user_lic:
+                    user_license_key = user_lic.license_key
+            except Exception:
+                pass
             company_info = {
                 "id": comp.id,
                 "company_code": comp.company_code,
@@ -183,6 +210,12 @@ def _serialize_user(ctx: AuthContext, db: Session | None = None) -> dict:
                 "is_enterprise": comp.is_enterprise,
                 "member_title": cm.title if cm else None,
                 "department_name": dept_name,
+                "plan_code": plan_code,
+                "plan_name": plan_name,
+                "license_key": license_key,
+                "license_status": license_status,
+                "license_tier": license_tier,
+                "user_license_key": user_license_key,
             }
     return {
         "id": u.id,

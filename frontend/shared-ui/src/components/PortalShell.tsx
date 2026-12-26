@@ -435,16 +435,48 @@ export const PortalShell: React.FC<{
             ))}
           </nav>
 
-          {!isRail && (
-            <div className="p-3 border-t" style={{ borderColor: 'var(--hs-border)' }}>
-              <div className="p-3 rounded-xl flex items-center gap-2.5" style={{ backgroundColor: 'var(--hs-saffron-soft)' }}>
-                <div className="w-2 h-2 rounded-full animate-pulse" style={{ backgroundColor: 'var(--hs-saffron)' }} />
-                <div className="text-[11px] font-semibold truncate" style={{ color: 'var(--hs-ink)' }}>
-                  {user?.user_type === 'candidate' ? 'Free Forever Plan' : 'Licensed Workspace'}
+          {!isRail && (() => {
+            const comp = user?.company;
+            const isCand = user?.user_type === 'candidate';
+            const isAdmin = user?.user_type === 'admin' || user?.roles?.some((r: string) => ['master_super_admin', 'platform_admin', 'content_moderator'].includes(r));
+            let title = 'Free Plan';
+            let sub = '';
+            let dotColor = 'var(--hs-saffron)';
+            let bgColor = 'var(--hs-saffron-soft)';
+            if (isCand) {
+              title = 'Free Forever Plan';
+              sub = 'Candidate Account';
+              dotColor = 'var(--hs-jade)';
+              bgColor = 'var(--hs-jade-soft)';
+            } else if (isAdmin) {
+              title = user?.roles?.includes('master_super_admin') ? 'Master Super Admin' : 'Platform Admin License';
+              sub = 'Full Governance Access';
+              dotColor = 'var(--hs-indigo)';
+              bgColor = 'var(--hs-indigo-soft)';
+            } else if (comp) {
+              title = comp.plan_name || (comp.is_enterprise ? 'Enterprise License' : 'Licensed Workspace');
+              sub = comp.user_license_key || comp.license_key || (comp.license_tier ? `${String(comp.license_tier).toUpperCase()} Tier` : 'Company Plan');
+              dotColor = comp.license_status === 'active' || comp.is_enterprise ? 'var(--hs-jade)' : 'var(--hs-saffron)';
+              bgColor = comp.license_status === 'active' || comp.is_enterprise ? 'var(--hs-jade-soft)' : 'var(--hs-saffron-soft)';
+            }
+            return (
+              <div className="p-3 border-t" style={{ borderColor: 'var(--hs-border)' }}>
+                <div className="p-3 rounded-xl flex items-center gap-2.5" style={{ backgroundColor: bgColor }}>
+                  <div className="w-2 h-2 rounded-full animate-pulse shrink-0" style={{ backgroundColor: dotColor }} />
+                  <div className="min-w-0 leading-tight">
+                    <div className="text-[11px] font-extrabold truncate" style={{ color: 'var(--hs-ink)' }} title={title}>
+                      {title}
+                    </div>
+                    {sub && (
+                      <div className="text-[9.5px] font-mono-num font-semibold truncate opacity-75 mt-0.5" style={{ color: 'var(--hs-ink)' }} title={sub}>
+                        {sub}
+                      </div>
+                    )}
+                  </div>
                 </div>
               </div>
-            </div>
-          )}
+            );
+          })()}
         </aside>
 
         <div className="flex-1 flex flex-col min-w-0">

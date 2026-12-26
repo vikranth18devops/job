@@ -23,6 +23,12 @@ export interface CompanyIdentity {
   is_enterprise?: boolean;
   member_title?: string | null;
   department_name?: string | null;
+  plan_code?: string | null;
+  plan_name?: string | null;
+  license_key?: string | null;
+  license_status?: string | null;
+  license_tier?: string | null;
+  user_license_key?: string | null;
 }
 
 export interface AuthUser {

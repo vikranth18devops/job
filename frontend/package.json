@@ -6,14 +6,16 @@
     "shared-ui",
     "candidate-portal",
     "employer-portal",
-    "admin-portal"
+    "admin-portal",
+    "employee-portal"
   ],
   "scripts": {
     "dev:candidate": "npm --workspace=candidate-portal run dev",
     "dev:employer": "npm --workspace=employer-portal run dev",
     "dev:admin": "npm --workspace=admin-portal run dev",
-    "build": "npm --workspace=candidate-portal run build && npm --workspace=employer-portal run build && npm --workspace=admin-portal run build",
-    "typecheck": "npm --workspace=candidate-portal run typecheck && npm --workspace=employer-portal run typecheck && npm --workspace=admin-portal run typecheck"
+    "dev:employee": "npm --workspace=employee-portal run dev",
+    "build": "npm --workspace=candidate-portal run build && npm --workspace=employer-portal run build && npm --workspace=admin-portal run build && npm --workspace=employee-portal run build",
+    "typecheck": "npm --workspace=candidate-portal run typecheck && npm --workspace=employer-portal run typecheck && npm --workspace=admin-portal run typecheck && npm --workspace=employee-portal run typecheck"
   },
   "dependencies": {
     "@tanstack/react-query": "^5.62.0",

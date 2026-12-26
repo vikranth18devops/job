@@ -1,0 +1,12 @@
+{
+  "name": "@hiresphere/employee-portal",
+  "private": true,
+  "version": "1.0.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite --port 5196",
+    "build": "vite build",
+    "preview": "vite preview --port 5196",
+    "typecheck": "tsc --noEmit"
+  }
+}

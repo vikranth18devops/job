@@ -827,6 +827,8 @@ def admin_company_detail(company_id: str, auth: AuthContext = Depends(require_pe
         ],
         "audit_logs": audit_logs,
         "employer_login_url": _employer_login_url(),
+        "department_access": __import__("app.employers.department_access", fromlist=["build_company_dept_access"]).build_company_dept_access(db, c.id),
+        "hrms": __import__("app.employers.hrms", fromlist=["build_company_hrms"]).build_company_hrms(db, c.id),
     })
 
 
