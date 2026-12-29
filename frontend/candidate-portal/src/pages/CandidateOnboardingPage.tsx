@@ -1,7 +1,7 @@
 import React, { useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
-  AlertTriangle, Building2, Calendar, Check, CheckCircle2, Clock, ExternalLink,
+  AlertTriangle, Building2, Calendar, Check, CheckCircle2, ChevronDown, ChevronUp, Clock, ExternalLink,
   FileCheck2, FileLock2, FileText, Lock, MapPin, PenTool, ShieldCheck,
   Sparkles, Trash2, Type, Unlock, Upload, UploadCloud, Wallet,
 } from 'lucide-react';
@@ -24,6 +24,7 @@ export const CandidateOnboardingPage: React.FC = () => {
   const qc = useQueryClient();
   const { toast } = useToast();
   const [selectedReqId, setSelectedReqId] = useState<string>('');
+  const [detailsExpanded, setDetailsExpanded] = useState<Record<string, boolean>>({});
   const [docFilter, setDocFilter] = useState<DocFilter>('all');
   const [sigName, setSigName] = useState<Record<string, string>>({});
   const [sigMode, setSigMode] = useState<Record<string, 'typed' | 'drawn' | 'uploaded'>>({});
@@ -188,119 +189,175 @@ export const CandidateOnboardingPage: React.FC = () => {
   ];
   const currentStepIdx = steps.findIndex((s) => !s.done);
 
+  const isExpanded = detailsExpanded[r.id] !== undefined ? detailsExpanded[r.id] : true;
+  const toggleExpanded = (id: string) => {
+    setDetailsExpanded((prev) => ({ ...prev, [id]: !(prev[id] !== undefined ? prev[id] : true) }));
+  };
+
   return (
     <div className="space-y-5 w-full">
-      {/* Multi-Company Offer Switcher (when candidate holds multiple offers) */}
-      {requests.length > 1 && (
+      {/* Multi-Company Offer Accordion Switcher with Expand / Close controls */}
+      <div className="rounded-2xl border bg-white p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 shadow-sm" style={{ borderColor: '#E2E8F0' }}>
         <div className="flex items-center gap-2 flex-wrap">
+          <span className="text-[10.5px] font-extrabold uppercase tracking-wider text-slate-500 px-1">
+            {requests.length > 1 ? `Your Offers (${requests.length} Companies)` : 'Active Onboarding Offer'}
+          </span>
           {requests.map((item) => {
             const sel = item.id === r.id;
+            const openFlag = detailsExpanded[item.id] !== undefined ? detailsExpanded[item.id] : true;
             return (
               <button
                 key={item.id}
                 type="button"
-                onClick={() => { setSelectedReqId(item.id); setDocFilter('all'); }}
-                className={`px-3.5 py-2 rounded-xl border text-xs font-bold transition flex items-center gap-2 ${
+                onClick={() => {
+                  if (sel) {
+                    toggleExpanded(item.id);
+                  } else {
+                    setSelectedReqId(item.id);
+                    setDocFilter('all');
+                    setDetailsExpanded((prev) => ({ ...prev, [item.id]: true }));
+                  }
+                }}
+                className={`px-3 py-1.5 rounded-xl border text-xs font-bold transition flex items-center gap-2 ${
                   sel ? 'bg-slate-900 text-white border-slate-900 shadow-sm' : 'bg-white text-slate-700 border-slate-200 hover:border-indigo-400'
                 }`}
               >
-                <Building2 className="w-3.5 h-3.5" />
+                <Building2 className="w-3.5 h-3.5 shrink-0" />
                 <span>{item.company_name}</span>
                 <span className="font-mono-num text-[10px] opacity-75">{item.recruitment_request_id}</span>
+                {sel && (openFlag ? <ChevronUp className="w-3.5 h-3.5 opacity-80" /> : <ChevronDown className="w-3.5 h-3.5 opacity-80" />)}
               </button>
             );
           })}
         </div>
-      )}
-
-      {/* Executive Hero Banner + 5-Step Journey Stepper */}
-      <div className="relative overflow-hidden rounded-3xl bg-gradient-to-br from-slate-950 via-indigo-950 to-slate-900 text-white p-6 shadow-xl">
-        <div className="absolute -top-24 -right-24 w-72 h-72 rounded-full bg-indigo-500/20 blur-3xl pointer-events-none" />
-        <div className="absolute -bottom-24 -left-24 w-72 h-72 rounded-full bg-emerald-500/15 blur-3xl pointer-events-none" />
-
-        <div className="relative space-y-5">
-          <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-            <div className="space-y-1.5 min-w-0">
-              <div className="flex items-center gap-2 flex-wrap">
-                <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-white/10 border border-white/15 text-[10.5px] font-bold tracking-wide uppercase">
-                  <Sparkles className="w-3 h-3 text-amber-300" /> Onboarding Studio
-                </span>
-                <span className="font-mono-num text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-indigo-500/30 border border-indigo-300/30 text-indigo-100">
-                  {r.recruitment_request_id}
-                </span>
-                {r.pan_id && (
-                  <span className="font-mono-num text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-sky-500/25 border border-sky-300/35 text-sky-100" title="Unique HireSphere Platform Candidate PAN ID">
-                    PAN: {r.pan_id}
-                  </span>
-                )}
-                {r.employee_id && (
-                  <span className="font-mono-num text-[11px] font-extrabold px-2.5 py-0.5 rounded-full bg-emerald-500/25 border border-emerald-300/40 text-emerald-200">
-                    EMP ID: {r.employee_id}
-                  </span>
-                )}
-              </div>
-              <h1 className="text-2xl font-extrabold tracking-tight truncate">{r.job_title}</h1>
-              <div className="flex items-center gap-3 text-xs text-slate-300 flex-wrap">
-                <span className="inline-flex items-center gap-1"><Building2 className="w-3.5 h-3.5" /> {r.company_name}</span>
-                {r.offer?.work_location && <span className="inline-flex items-center gap-1"><MapPin className="w-3.5 h-3.5" /> {r.offer.work_location}</span>}
-                <span className="px-2 py-0.5 rounded-full bg-white/10 text-amber-200 font-bold text-[10.5px]">{r.status}</span>
-              </div>
-            </div>
-
-            {/* Hero Quick KPI Pills */}
-            <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-2 xl:grid-cols-4 gap-2.5 shrink-0">
-              <div className="rounded-2xl bg-white/10 backdrop-blur border border-white/15 px-3.5 py-2.5">
-                <div className="text-[10px] text-slate-300 font-semibold flex items-center gap-1"><Wallet className="w-3 h-3" /> Annual CTC</div>
-                <div className="text-sm font-extrabold mt-0.5">{fmtLpa(r.offer?.compensation_annual) || '—'}</div>
-              </div>
-              <div className="rounded-2xl bg-white/10 backdrop-blur border border-white/15 px-3.5 py-2.5">
-                <div className="text-[10px] text-slate-300 font-semibold flex items-center gap-1"><Calendar className="w-3 h-3" /> Joining Date</div>
-                <div className="text-sm font-extrabold mt-0.5">{fmtDate(r.offer?.joining_date)}</div>
-              </div>
-              <div className="rounded-2xl bg-white/10 backdrop-blur border border-white/15 px-3.5 py-2.5">
-                <div className="text-[10px] text-slate-300 font-semibold flex items-center gap-1"><FileCheck2 className="w-3 h-3" /> Mandatory Docs</div>
-                <div className="text-sm font-extrabold mt-0.5">{mandatoryDone}/{mandatoryDocs.length || 0} ({pctDone}%)</div>
-              </div>
-              <div className="rounded-2xl bg-white/10 backdrop-blur border border-white/15 px-3.5 py-2.5">
-                <div className="text-[10px] text-slate-300 font-semibold flex items-center gap-1"><Clock className="w-3 h-3" /> Doc Deadline</div>
-                <div className="text-sm font-extrabold mt-0.5">{fmtDate(r.documents_deadline)}</div>
-              </div>
-            </div>
-          </div>
-
-          {/* 5-Step Onboarding Journey Stepper */}
-          <div className="grid grid-cols-5 gap-2 pt-3 border-t border-white/15">
-            {steps.map((st, idx) => {
-              const isCurrent = idx === currentStepIdx;
-              return (
-                <div key={st.key} className="flex flex-col sm:flex-row sm:items-center gap-2">
-                  <div
-                    className={`w-7 h-7 rounded-full flex items-center justify-center text-[11px] font-extrabold shrink-0 border transition ${
-                      st.done
-                        ? 'bg-emerald-500 border-emerald-400 text-white shadow-lg shadow-emerald-500/30'
-                        : isCurrent
-                          ? 'bg-amber-400 border-amber-300 text-slate-950 shadow-lg shadow-amber-400/30'
-                          : 'bg-white/10 border-white/20 text-slate-300'
-                    }`}
-                  >
-                    {st.done ? <Check className="w-3.5 h-3.5" /> : idx + 1}
-                  </div>
-                  <div className="min-w-0">
-                    <div className={`text-[10.5px] font-extrabold truncate ${st.done ? 'text-emerald-200' : isCurrent ? 'text-amber-200' : 'text-slate-300'}`}>
-                      {st.label}
-                    </div>
-                    <div className="text-[9.5px] text-slate-400 hidden sm:block">
-                      {st.done ? 'Completed' : isCurrent ? 'In Progress' : 'Upcoming'}
-                    </div>
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-        </div>
+        <button
+          type="button"
+          onClick={() => toggleExpanded(r.id)}
+          className={`inline-flex items-center justify-center gap-1.5 px-3.5 py-1.5 rounded-xl border text-xs font-extrabold transition shrink-0 ${
+            isExpanded
+              ? 'bg-rose-50 border-rose-200 text-rose-700 hover:bg-rose-100'
+              : 'bg-emerald-50 border-emerald-200 text-emerald-700 hover:bg-emerald-100'
+          }`}
+        >
+          {isExpanded ? <><ChevronUp className="w-3.5 h-3.5" /> Close Details</> : <><ChevronDown className="w-3.5 h-3.5" /> Expand Details</>}
+        </button>
       </div>
 
-      {/* Main 2-Column Split Cockpit */}
+      {/* Minimal Stripe/Linear-Style Unified Onboarding Summary Card */}
+      {(() => {
+        const doneCount = steps.filter((s) => s.done).length;
+        const overallPct = Math.round((doneCount / steps.length) * 100);
+        const radius = 26;
+        const circ = 2 * Math.PI * radius;
+        const offset = circ - (overallPct / 100) * circ;
+        return (
+          <div className="rounded-3xl border bg-white shadow-sm overflow-hidden" style={{ borderColor: '#E2E8F0' }}>
+            <div className="p-5 sm:p-6 flex flex-col xl:flex-row xl:items-center justify-between gap-5">
+              {/* Left: Circular Progress Ring + Role Identity */}
+              <div className="flex items-start sm:items-center gap-4 min-w-0">
+                <div className="relative w-16 h-16 shrink-0 flex items-center justify-center">
+                  <svg className="w-16 h-16 -rotate-90" viewBox="0 0 64 64">
+                    <circle cx="32" cy="32" r={radius} fill="none" stroke="#E2E8F0" strokeWidth="6" />
+                    <circle
+                      cx="32"
+                      cy="32"
+                      r={radius}
+                      fill="none"
+                      stroke={overallPct === 100 ? '#10B981' : '#4F46E5'}
+                      strokeWidth="6"
+                      strokeLinecap="round"
+                      strokeDasharray={circ}
+                      strokeDashoffset={offset}
+                      className="transition-all duration-700"
+                    />
+                  </svg>
+                  <span className="absolute text-xs font-black font-mono-num text-slate-900">{overallPct}%</span>
+                </div>
+
+                <div className="space-y-1.5 min-w-0">
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-800 text-[10.5px] font-extrabold">
+                      <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" /> {r.status}
+                    </span>
+                    <span className="font-mono-num text-[10.5px] font-bold px-2 py-0.5 rounded-md bg-slate-100 text-slate-700">
+                      {r.recruitment_request_id}
+                    </span>
+                    {r.pan_id && (
+                      <span className="font-mono-num text-[10.5px] font-bold px-2 py-0.5 rounded-md bg-indigo-50 text-indigo-700 border border-indigo-100">
+                        PAN: {r.pan_id}
+                      </span>
+                    )}
+                    {r.employee_id && (
+                      <span className="font-mono-num text-[10.5px] font-bold px-2 py-0.5 rounded-md bg-emerald-600 text-white">
+                        {r.employee_id}
+                      </span>
+                    )}
+                  </div>
+                  <h1 className="text-lg sm:text-xl font-extrabold tracking-tight text-slate-900 leading-snug">
+                    {r.job_title}
+                  </h1>
+                  <div className="flex items-center gap-3 text-xs font-medium text-slate-500 flex-wrap">
+                    <span className="inline-flex items-center gap-1 text-slate-700 font-semibold"><Building2 className="w-3.5 h-3.5 text-slate-400" /> {r.company_name}</span>
+                    {r.offer?.work_location && (
+                      <span className="inline-flex items-center gap-1"><MapPin className="w-3.5 h-3.5 text-slate-400" /> {r.offer.work_location}</span>
+                    )}
+                  </div>
+                </div>
+              </div>
+
+              {/* Right: 4 Clean Inline Metrics */}
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 shrink-0">
+                {[
+                  { label: 'Annual CTC', value: fmtLpa(r.offer?.compensation_annual) || '—', icon: <Wallet className="w-3.5 h-3.5 text-emerald-600" />, tone: 'text-slate-900' },
+                  { label: 'Joining Date', value: fmtDate(r.offer?.joining_date), icon: <Calendar className="w-3.5 h-3.5 text-indigo-600" />, tone: 'text-slate-900' },
+                  { label: 'Documents', value: `${mandatoryDone}/${mandatoryDocs.length || 0} (${pctDone}%)`, icon: <FileCheck2 className="w-3.5 h-3.5 text-emerald-600" />, tone: 'text-emerald-700' },
+                  { label: 'Doc Deadline', value: fmtDate(r.documents_deadline), icon: <Clock className="w-3.5 h-3.5 text-amber-600" />, tone: 'text-amber-700' },
+                ].map((m) => (
+                  <div key={m.label} className="px-3.5 py-2.5 rounded-2xl bg-slate-50 border border-slate-100 min-w-[116px]">
+                    <div className="flex items-center gap-1 text-[10px] font-bold uppercase tracking-wider text-slate-500">
+                      {m.icon} {m.label}
+                    </div>
+                    <div className={`text-sm font-extrabold font-mono-num mt-1 ${m.tone}`}>{m.value}</div>
+                  </div>
+                ))}
+              </div>
+            </div>
+
+            {/* Slim Connected Bottom Milestone Rail */}
+            <div className="px-5 sm:px-6 py-3 bg-slate-50/80 border-t border-slate-100 flex items-center justify-between gap-2 overflow-x-auto">
+              {steps.map((st, idx) => {
+                const isCurrent = idx === currentStepIdx;
+                return (
+                  <React.Fragment key={st.key}>
+                    <div className="flex items-center gap-2 shrink-0">
+                      <span
+                        className={`w-5 h-5 rounded-full flex items-center justify-center text-[10px] font-extrabold ${
+                          st.done
+                            ? 'bg-emerald-500 text-white'
+                            : isCurrent
+                              ? 'bg-indigo-600 text-white ring-4 ring-indigo-100'
+                              : 'bg-slate-200 text-slate-500'
+                        }`}
+                      >
+                        {st.done ? <Check className="w-3 h-3" /> : idx + 1}
+                      </span>
+                      <span className={`text-[11.5px] font-bold whitespace-nowrap ${st.done ? 'text-slate-900' : isCurrent ? 'text-indigo-700' : 'text-slate-400'}`}>
+                        {st.label}
+                      </span>
+                    </div>
+                    {idx < steps.length - 1 && (
+                      <div className="flex-1 h-0.5 min-w-[16px] rounded-full" style={{ backgroundColor: st.done ? '#10B981' : '#E2E8F0' }} />
+                    )}
+                  </React.Fragment>
+                );
+              })}
+            </div>
+          </div>
+        );
+      })()}
+
+      {/* Collapsible Main 2-Column Split Cockpit */}
+      {isExpanded ? (
       <div className="grid lg:grid-cols-12 gap-5 items-start">
         {/* LEFT STICKY RAIL: Offer Pack + E-Sign + BGV */}
         <div className="lg:col-span-4 space-y-4 lg:sticky lg:top-4">
@@ -790,6 +847,20 @@ export const CandidateOnboardingPage: React.FC = () => {
           </Card>
         </div>
       </div>
+      ) : (
+        <div className="rounded-2xl border border-dashed border-slate-300 bg-slate-50 p-5 text-center space-y-2">
+          <div className="text-xs font-bold text-slate-600">
+            Onboarding details for <strong>{r.company_name}</strong> ({r.recruitment_request_id}) are collapsed.
+          </div>
+          <button
+            type="button"
+            onClick={() => toggleExpanded(r.id)}
+            className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-xl bg-slate-900 text-white text-xs font-extrabold hover:bg-slate-800 transition"
+          >
+            <ChevronDown className="w-3.5 h-3.5" /> Expand Onboarding Data
+          </button>
+        </div>
+      )}
 
       {viewOfferReq?.offer && (
         <OfferPackViewerModal

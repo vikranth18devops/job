@@ -189,28 +189,82 @@ export const OfferTemplatesPage: React.FC = () => {
       })
       .join('');
 
+    const dk = draft.design_key || 'corporate_navy';
+    const accent = draft.accent_color || '#0F172A';
+    const secondary = draft.secondary_color || '#2563EB';
+    const themeCssMap: Record<string, string> = {
+      corporate_navy: `
+        body{font-family:Georgia,'Times New Roman',serif;background:#e2e8f0}
+        .sheet{border-left:10px solid ${accent};padding:18mm 18mm 14mm 16mm}
+        .hdr{border-bottom:2px double ${accent};text-align:center;flex-direction:column;align-items:center;gap:6px}
+        .brand{font-size:21px;letter-spacing:0.06em;text-transform:uppercase;color:${accent}}
+        .pg{background:#f1f5f9;color:${accent};border:1px solid #cbd5e1}
+        th{background:${accent};color:#fff}
+        h2{border-left:4px solid ${secondary};padding-left:10px;text-transform:uppercase;letter-spacing:0.04em;font-size:14px}`,
+      executive_gold: `
+        body{font-family:Georgia,serif;background:#1e293b}
+        .sheet{border:2px solid #b45309;box-shadow:inset 0 0 0 6px #fff,inset 0 0 0 7px #fde68a;padding:0 0 14mm 0}
+        .sheet-inner{padding:0 18mm}
+        .hdr{background:linear-gradient(135deg,#1e1b4b,#0f172a);color:#fff;margin:0 -18mm 18px;padding:14px 18mm;border-bottom:4px solid #d97706}
+        .brand{color:#fde68a;font-size:20px;letter-spacing:0.05em}.sub{color:#cbd5e1}
+        .pg{background:#d97706;color:#fff}
+        th{background:#1e1b4b;color:#fde68a}
+        .tot{background:#fef3c7}
+        h2{color:#1e1b4b;border-bottom:1.5px solid #d97706;padding-bottom:6px}`,
+      tech_indigo: `
+        body{font-family:Inter,Arial,sans-serif;background:#eef2ff}
+        .sheet{border-radius:10px;border-top:8px solid ${secondary}}
+        .hdr{border-bottom:1px solid #e0e7ff;padding-bottom:12px}
+        .brand{color:${secondary};font-size:20px;font-weight:900}
+        .pg{background:linear-gradient(135deg,#312e81,#4f46e5);color:#fff}
+        th{background:#eef2ff;color:#312e81;border-bottom:2px solid #4f46e5}
+        .tot{background:#e0e7ff;color:#1e1b4b}
+        h2{background:#f8fafc;border:1px solid #e0e7ff;padding:8px 12px;border-radius:8px;color:#312e81;font-size:15px}`,
+      global_teal: `
+        body{font-family:Inter,Arial,sans-serif;background:#f0fdfa}
+        .sheet{border-right:10px solid #0d9488;background:linear-gradient(to right,#f0fdfa 0,#f0fdfa 22px,#fff 22px)}
+        .hdr{border-bottom:2px solid #0d9488}
+        .brand{color:#134e4a;font-size:19px;font-family:'SFMono-Regular',Consolas,monospace;letter-spacing:0.03em}
+        .pg{background:#ccfbf1;color:#115e59;border:1px solid #5eead4}
+        th{background:#0f766e;color:#fff}
+        tbody tr:nth-child(even) td{background:#f0fdfa}
+        .tot{background:#ccfbf1}
+        h2{color:#134e4a;font-size:15px;border-bottom:1px dashed #14b8a6;padding-bottom:5px}`,
+      campus_saffron: `
+        body{font-family:Inter,Arial,sans-serif;background:#fff7ed}
+        .sheet{border-top:12px solid #ea580c;background:#fffdf9}
+        .hdr{background:#fff7ed;margin:-18mm -18mm 18px;padding:16px 18mm 12px;border-bottom:2px solid #fdba74}
+        .brand{color:#9a3412;font-size:20px;font-weight:900}
+        .pg{background:#ea580c;color:#fff}
+        th{background:#ea580c;color:#fff}
+        .tot{background:#ffedd5;color:#7c2d12}
+        h2{color:#9a3412;font-size:16px;padding:6px 0;border-bottom:2px solid #fed7aa}`,
+    };
+    const extraCss = themeCssMap[dk] || themeCssMap.corporate_navy;
+
     const html = `<!doctype html><html><head><title>${watermarked ? '[PREVIEW] ' : ''}${draft.name}</title>
     <style>
-      body{margin:0;background:#e2e8f0;font-family:Inter,Arial,sans-serif;color:#0f172a}
+      body{margin:0;color:#0f172a}
       .bar{position:sticky;top:0;z-index:50;background:#0f172a;color:#fff;padding:10px 24px;display:flex;justify-content:space-between;align-items:center;font-size:13px}
-      .sheet{width:210mm;min-height:275mm;margin:16px auto;background:#fff;padding:18mm 18mm 14mm;box-sizing:border-box;position:relative;overflow:hidden;box-shadow:0 12px 30px rgba(0,0,0,0.12);page-break-after:always}
+      .sheet{width:210mm;min-height:275mm;margin:16px auto;background:#fff;padding:18mm 18mm 14mm;box-sizing:border-box;position:relative;overflow:hidden;box-shadow:0 12px 30px rgba(0,0,0,0.14);page-break-after:always}
       .sheet-inner{position:relative;z-index:2;display:flex;flex-direction:column;min-height:242mm}
-      .wm-layer{position:absolute;inset:0;z-index:1;pointer-events:none;display:grid;grid-template-columns:1fr 1fr;gap:58px 24px;place-items:center;transform:rotate(-28deg) scale(1.25);opacity:0.08}
+      .wm-layer{position:absolute;inset:0;z-index:1;pointer-events:none;display:grid;grid-template-columns:1fr 1fr;gap:58px 24px;place-items:center;transform:rotate(-28deg) scale(1.25);opacity:0.07}
       .wm-layer span{font-size:16px;font-weight:900;letter-spacing:0.14em;white-space:nowrap}
-      .hdr{display:flex;justify-content:space-between;align-items:flex-start;border-bottom:3px solid ${draft.accent_color || '#0f172a'};padding-bottom:8px;margin-bottom:16px}
-      .brand{font-size:18px;font-weight:900;color:${draft.accent_color || '#0f172a'}}.sub{font-size:11px;color:#475569}.pg{font-size:11px;font-weight:800;background:${draft.secondary_color || '#2563eb'};color:#fff;padding:4px 10px;border-radius:999px}
+      .hdr{display:flex;justify-content:space-between;align-items:flex-start;padding-bottom:8px;margin-bottom:16px}
+      .brand{font-size:18px;font-weight:900}.sub{font-size:11px;color:#475569}.pg{font-size:11px;font-weight:800;padding:4px 10px;border-radius:999px}
       h2{font-size:16px;margin:0 0 12px;color:#0f172a}
       pre.body{white-space:pre-wrap;font-family:inherit;font-size:12px;line-height:1.62;margin:0}
       table{width:100%;border-collapse:collapse;margin-top:16px;font-size:12px}
-      th,td{border:1px solid #cbd5e1;padding:7px 9px}th{background:#f1f5f9;text-align:left}
-      .tot{font-weight:800;background:#ecfdf5}
+      th,td{border:1px solid #cbd5e1;padding:7px 9px}th{text-align:left}
+      .tot{font-weight:800}
       .sigs{display:flex;justify-content:space-between;gap:24px;margin-top:28px;font-size:12px}
       .ftr{margin-top:auto;padding-top:10px;border-top:1px solid #e2e8f0;display:flex;justify-content:space-between;font-size:10px;color:#64748b}
+      ${extraCss}
       @media print{body{background:#fff}.bar{display:none}.sheet{margin:0;box-shadow:none;min-height:auto;height:auto}}
     </style></head><body>
     <div class="bar">
-      <strong>${companyName} — ${draft.name} (${pages.length} Pages) ${watermarked ? '· DRAFT WATERMARK' : '· CLEAN ORIGINAL'}</strong>
-      <button onclick="window.print()" style="padding:7px 14px;font-weight:800;cursor:pointer;border-radius:8px;border:none;background:#f97316;color:#fff">Print / Save ${pages.length}-Page PDF</button>
+      <strong>${companyName} — ${draft.name} · Theme: ${draft.design_label || dk} (${pages.length} Pages) ${watermarked ? '· DRAFT WATERMARK' : '· CLEAN ORIGINAL'}</strong>
+      <button onclick="window.print()" style="padding:7px 14px;font-weight:800;cursor:pointer;border-radius:8px;border:none;background:${secondary};color:#fff">Print / Save ${pages.length}-Page PDF</button>
     </div>
     ${pagesHtml}
     </body></html>`;
@@ -271,12 +325,13 @@ export const OfferTemplatesPage: React.FC = () => {
         </div>
       </header>
 
-      {/* Interactive 5-Design Template Gallery Strip */}
+      {/* Interactive 5-Design Template Gallery Strip with Distinct Mini-Document Previews */}
       <div className="grid sm:grid-cols-2 lg:grid-cols-5 gap-3">
         {templates.map((t) => {
           const isSel = t.id === draft?.id;
           const accent = t.accent_color || '#0F172A';
           const secondary = t.secondary_color || '#2563EB';
+          const dk = t.design_key || 'corporate_navy';
           return (
             <button
               key={t.id}
@@ -291,21 +346,77 @@ export const OfferTemplatesPage: React.FC = () => {
               }`}
               style={{ borderColor: isSel ? secondary : '#E2E8F0' }}
             >
-              <div
-                className="h-14 px-3 py-2 flex flex-col justify-between text-white"
-                style={{ background: `linear-gradient(135deg, ${accent} 0%, ${secondary} 100%)` }}
-              >
+              {/* Distinct Mini-Letterhead Wireframe Preview per Theme */}
+              <div className="h-24 p-2.5 bg-slate-100 flex items-center justify-center">
+                {dk === 'executive_gold' ? (
+                  <div className="w-full h-full bg-white rounded border-2 border-amber-600 shadow-xs overflow-hidden flex flex-col">
+                    <div className="h-5 px-2 flex items-center justify-between" style={{ background: 'linear-gradient(135deg,#1e1b4b,#0f172a)' }}>
+                      <span className="h-1.5 w-10 rounded bg-amber-300" />
+                      <span className="h-1.5 w-4 rounded bg-amber-500" />
+                    </div>
+                    <div className="p-1.5 space-y-1 flex-1">
+                      <div className="h-1 w-3/4 rounded bg-indigo-950/30" />
+                      <div className="h-1 w-full rounded bg-slate-200" />
+                      <div className="h-3 mt-1 rounded bg-amber-50 border border-amber-200" />
+                    </div>
+                  </div>
+                ) : dk === 'tech_indigo' ? (
+                  <div className="w-full h-full bg-white rounded-md border border-indigo-200 shadow-xs overflow-hidden flex flex-col border-t-4 border-t-indigo-600">
+                    <div className="p-1.5 space-y-1 flex-1">
+                      <div className="flex justify-between items-center">
+                        <span className="h-2 w-10 rounded bg-indigo-600" />
+                        <span className="h-2 w-5 rounded-full bg-indigo-100" />
+                      </div>
+                      <div className="h-3 rounded bg-indigo-50 border border-indigo-100" />
+                      <div className="h-1 w-2/3 rounded bg-slate-200" />
+                      <div className="h-1 w-full rounded bg-slate-100" />
+                    </div>
+                  </div>
+                ) : dk === 'global_teal' ? (
+                  <div className="w-full h-full bg-white rounded border border-teal-200 shadow-xs overflow-hidden flex">
+                    <div className="w-2.5 bg-teal-50 border-r border-teal-200 shrink-0" />
+                    <div className="p-1.5 space-y-1 flex-1">
+                      <div className="h-1.5 w-12 rounded bg-teal-800" />
+                      <div className="border-b border-dashed border-teal-400" />
+                      <div className="h-1 w-full rounded bg-teal-100" />
+                      <div className="h-1 w-4/5 rounded bg-slate-100" />
+                      <div className="h-2 w-full rounded bg-teal-50 mt-1" />
+                    </div>
+                    <div className="w-1.5 bg-teal-600 shrink-0" />
+                  </div>
+                ) : dk === 'campus_saffron' ? (
+                  <div className="w-full h-full bg-amber-50/40 rounded border border-orange-200 shadow-xs overflow-hidden flex flex-col border-t-4 border-t-orange-600">
+                    <div className="h-5 px-2 bg-orange-100/80 border-b border-orange-200 flex items-center justify-between">
+                      <span className="h-1.5 w-10 rounded bg-orange-700" />
+                      <span className="h-2 w-5 rounded-full bg-orange-600" />
+                    </div>
+                    <div className="p-1.5 space-y-1 flex-1">
+                      <div className="h-1 w-5/6 rounded bg-orange-300/70" />
+                      <div className="h-1 w-full rounded bg-slate-200" />
+                      <div className="h-2.5 rounded bg-orange-50 border border-orange-200" />
+                    </div>
+                  </div>
+                ) : (
+                  <div className="w-full h-full bg-white rounded border border-slate-300 shadow-xs overflow-hidden flex border-l-4 border-l-slate-900">
+                    <div className="p-1.5 space-y-1 flex-1 text-center">
+                      <div className="h-1.5 w-12 mx-auto rounded bg-slate-900" />
+                      <div className="border-b-2 border-double border-slate-400 mx-2" />
+                      <div className="h-1 w-full rounded bg-slate-200" />
+                      <div className="h-1 w-3/4 rounded bg-slate-200" />
+                      <div className="h-2.5 rounded bg-slate-100 border border-slate-200" />
+                    </div>
+                  </div>
+                )}
+              </div>
+              <div className="p-3 space-y-1 border-t border-slate-100">
                 <div className="flex items-center justify-between gap-1">
-                  <span className="text-[9px] font-extrabold uppercase tracking-wider px-1.5 py-0.5 rounded bg-white/20 truncate">
+                  <span className="text-[9px] font-extrabold uppercase tracking-wider px-1.5 py-0.5 rounded text-white" style={{ backgroundColor: secondary }}>
                     {t.header_badge || t.design_label || 'MNC PACK'}
                   </span>
-                  {t.is_default && <Star className="w-3 h-3 fill-amber-300 text-amber-300 shrink-0" />}
+                  {t.is_default && <Star className="w-3 h-3 fill-amber-400 text-amber-400 shrink-0" />}
                 </div>
-                <span className="text-[10px] font-mono-num opacity-90">{(t.pages || []).length} Pages · {t.version || 'v2.0'}</span>
-              </div>
-              <div className="p-3 space-y-1">
-                <div className="text-xs font-extrabold text-slate-900 line-clamp-1">{t.name}</div>
-                <div className="text-[10.5px] text-slate-500 line-clamp-2">{t.design_label || 'Custom Design'} · Default CTC ₹{Math.round(Number(t.default_ctc_annual || 1800000) / 100000)}L</div>
+                <div className="text-xs font-extrabold text-slate-900 line-clamp-1 pt-0.5">{t.name}</div>
+                <div className="text-[10px] text-slate-500 line-clamp-1">{t.design_label || 'Custom'} · {(t.pages || []).length}p · ₹{Math.round(Number(t.default_ctc_annual || 1800000) / 100000)}L</div>
               </div>
             </button>
           );
