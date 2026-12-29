@@ -1,8 +1,8 @@
 import React from 'react';
 import { Navigate, Route, Routes } from 'react-router-dom';
 import {
-  Banknote, CalendarCheck2, ClipboardList, Clock, HelpCircle, Home,
-  Laptop, Receipt, Target, Timer, UserCheck,
+  Banknote, CalendarCheck2, ClipboardList, Clock, Gift, GraduationCap, HelpCircle, Home,
+  Inbox, Laptop, Receipt, Target, Timer, UserCheck,
 } from 'lucide-react';
 import { CompanyLogo, PortalShell, useAuth } from '@hiresphere/shared-ui';
 import { EmployeeLoginPage } from './pages/EmployeeLoginPage';
@@ -10,6 +10,7 @@ import {
   MyAssetsPage, MyAttendancePage, MyDashboardPage, MyExpensesPage, MyHelpdeskPage,
   MyLeavesPage, MyOkrsPage, MyPayrollPage, MyPoliciesPage, MyProfilePage, MyTimesheetsPage,
 } from './pages/EmployeePortalPages';
+import { MyBenefitsPage, MyInboxPage, MyLearningPage } from './pages/WorkdayPages';
 
 const EmployeeBrand: React.FC<{ user: any; compact?: boolean }> = ({ user, compact }) => {
   const c = user?.company;
@@ -37,13 +38,16 @@ const ProtectedEmployeeLayout: React.FC<{ children: React.ReactNode }> = ({ chil
 
   const navItems = [
     { to: '/me', label: 'My Dashboard', group: 'Me', icon: <Home className="w-4 h-4" /> },
+    { to: '/inbox', label: 'Approvals Inbox', group: 'Me', icon: <Inbox className="w-4 h-4" /> },
     { to: '/profile', label: 'My Profile & ID', group: 'Me', icon: <UserCheck className="w-4 h-4" /> },
     { to: '/attendance', label: 'Attendance & Shifts', group: 'Time & Leave', icon: <CalendarCheck2 className="w-4 h-4" /> },
     { to: '/leaves', label: 'Leave & Time Off', group: 'Time & Leave', icon: <Clock className="w-4 h-4" /> },
     { to: '/timesheets', label: 'Timesheets', group: 'Time & Leave', icon: <Timer className="w-4 h-4" /> },
     { to: '/payroll', label: 'My Pay & Tax', group: 'Compensation', icon: <Banknote className="w-4 h-4" /> },
+    { to: '/benefits', label: 'Benefits & Rewards', group: 'Compensation', icon: <Gift className="w-4 h-4" /> },
     { to: '/expenses', label: 'Expenses & Claims', group: 'Compensation', icon: <Receipt className="w-4 h-4" /> },
     { to: '/okrs', label: 'Goals & OKRs', group: 'Work & Growth', icon: <Target className="w-4 h-4" /> },
+    { to: '/learning', label: 'Learning & Certs', group: 'Work & Growth', icon: <GraduationCap className="w-4 h-4" /> },
     { to: '/assets', label: 'My Assets & IT', group: 'Work & Growth', icon: <Laptop className="w-4 h-4" /> },
     { to: '/helpdesk', label: 'Helpdesk & Requests', group: 'Support & Info', icon: <HelpCircle className="w-4 h-4" /> },
     { to: '/policies', label: 'Policies & Holidays', group: 'Support & Info', icon: <ClipboardList className="w-4 h-4" /> },
@@ -68,13 +72,16 @@ export default function App() {
     <Routes>
       <Route path="/login" element={<EmployeeLoginPage />} />
       <Route path="/me" element={<ProtectedEmployeeLayout><MyDashboardPage /></ProtectedEmployeeLayout>} />
+      <Route path="/inbox" element={<ProtectedEmployeeLayout><MyInboxPage /></ProtectedEmployeeLayout>} />
       <Route path="/profile" element={<ProtectedEmployeeLayout><MyProfilePage /></ProtectedEmployeeLayout>} />
       <Route path="/attendance" element={<ProtectedEmployeeLayout><MyAttendancePage /></ProtectedEmployeeLayout>} />
       <Route path="/leaves" element={<ProtectedEmployeeLayout><MyLeavesPage /></ProtectedEmployeeLayout>} />
       <Route path="/timesheets" element={<ProtectedEmployeeLayout><MyTimesheetsPage /></ProtectedEmployeeLayout>} />
       <Route path="/payroll" element={<ProtectedEmployeeLayout><MyPayrollPage /></ProtectedEmployeeLayout>} />
+      <Route path="/benefits" element={<ProtectedEmployeeLayout><MyBenefitsPage /></ProtectedEmployeeLayout>} />
       <Route path="/expenses" element={<ProtectedEmployeeLayout><MyExpensesPage /></ProtectedEmployeeLayout>} />
       <Route path="/okrs" element={<ProtectedEmployeeLayout><MyOkrsPage /></ProtectedEmployeeLayout>} />
+      <Route path="/learning" element={<ProtectedEmployeeLayout><MyLearningPage /></ProtectedEmployeeLayout>} />
       <Route path="/assets" element={<ProtectedEmployeeLayout><MyAssetsPage /></ProtectedEmployeeLayout>} />
       <Route path="/helpdesk" element={<ProtectedEmployeeLayout><MyHelpdeskPage /></ProtectedEmployeeLayout>} />
       <Route path="/policies" element={<ProtectedEmployeeLayout><MyPoliciesPage /></ProtectedEmployeeLayout>} />

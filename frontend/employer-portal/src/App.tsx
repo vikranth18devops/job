@@ -2,7 +2,7 @@ import React from 'react';
 import { Navigate, Route, Routes, useLocation } from 'react-router-dom';
 import {
   BarChart3, Briefcase, Building2, Calendar, ClipboardCheck, CreditCard, FilePlus2, FileText, Gift,
-  Kanban, KeyRound, LayoutDashboard, Plug, Search, Settings, ShieldCheck, UserCheck, Users, UsersRound,
+  Globe, Kanban, KeyRound, LayoutDashboard, Plug, Search, Settings, ShieldCheck, UserCheck, Users, UsersRound,
 } from 'lucide-react';
 import { CompanyLogo, PortalShell, useAuth } from '@hiresphere/shared-ui';
 import { EmployerAuthPage } from './pages/EmployerAuthPage';
@@ -12,6 +12,7 @@ import { EmployerLicensesPage } from './pages/EmployerLicensesPage';
 import { OfferTemplatesPage } from './pages/OfferTemplatesPage';
 import { DepartmentAccessPage } from './pages/DepartmentAccessPage';
 import { HrmsPage } from './pages/HrmsPage';
+import { EnterpriseHierarchyPage } from './pages/EnterpriseHierarchyPage';
 import { CreateJobPage, EmployerApplicationsPage, EmployerJobsPage, PipelineKanbanPage } from './pages/JobsAndATSPage';
 import {
   CandidateSearchPage, CompanyProfilePage, EmployerAssessmentsPage, EmployerBillingPage,
@@ -84,6 +85,7 @@ const ProtectedLayout: React.FC<{ children: React.ReactNode }> = ({ children }) 
         { to: '/billing', label: 'Billing', group: 'Workspace', icon: <CreditCard className="w-4 h-4" /> },
         { to: '/company', label: 'Company Profile', group: 'Workspace', icon: <Building2 className="w-4 h-4" /> },
         { to: '/team', label: 'Team Management', group: 'Workspace', icon: <Users className="w-4 h-4" /> },
+        { to: '/enterprise-hierarchy', label: 'Global Hierarchy', group: 'Workspace', icon: <Globe className="w-4 h-4" /> },
         { to: '/department-teams', label: 'Departments & Access', group: 'Workspace', icon: <ShieldCheck className="w-4 h-4" /> },
         { to: '/hrms', label: 'HRMS', group: 'Workspace', icon: <ClipboardCheck className="w-4 h-4" /> },
         { to: '/integrations', label: 'Integrations', group: 'Workspace', icon: <Plug className="w-4 h-4" /> },
@@ -122,6 +124,7 @@ export default function App() {
       <Route path="/offer-templates" element={<ProtectedLayout><OfferTemplatesPage /></ProtectedLayout>} />
       <Route path="/onboarding" element={<ProtectedLayout><OffersAndOnboardingPage mode="onboarding" /></ProtectedLayout>} />
       <Route path="/team" element={<ProtectedLayout><TeamManagementPage /></ProtectedLayout>} />
+      <Route path="/enterprise-hierarchy" element={<ProtectedLayout><EnterpriseHierarchyPage /></ProtectedLayout>} />
       <Route path="/department-teams" element={<ProtectedLayout><DepartmentAccessPage /></ProtectedLayout>} />
       <Route path="/hrms" element={<ProtectedLayout><HrmsPage /></ProtectedLayout>} />
       <Route path="/analytics" element={<ProtectedLayout><EmployerAnalyticsPage /></ProtectedLayout>} />

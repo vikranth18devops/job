@@ -241,6 +241,19 @@ export const AdminCompanyDetailModal: React.FC<{
                   ))}
                 </div>
 
+                {data.enterprise_hierarchy && (
+                  <Card className="p-3.5 flex flex-wrap items-center justify-between gap-2 text-xs" style={{ backgroundColor: 'var(--hs-surface-alt)' }}>
+                    <span className="font-bold inline-flex items-center gap-1.5"><Globe className="w-3.5 h-3.5 text-blue-600" /> Global Enterprise Hierarchy:</span>
+                    <div className="flex flex-wrap gap-1.5">
+                      <Badge tone="indigo">{data.enterprise_hierarchy.summary?.subsidiaries_count ?? 0} Subsidiaries</Badge>
+                      <Badge tone="indigo">{data.enterprise_hierarchy.summary?.hubs_count ?? 0} City Hubs</Badge>
+                      <Badge tone="orchid">{data.enterprise_hierarchy.summary?.business_units_count ?? 0} Business Units</Badge>
+                      <Badge tone="jade">{data.enterprise_hierarchy.summary?.departments_count ?? 0} Depts</Badge>
+                      <Badge tone="saffron">{data.enterprise_hierarchy.summary?.reporting_levels_count ?? 0} Reporting Tiers</Badge>
+                    </div>
+                  </Card>
+                )}
+
                 {rl.ta_director && rl.recruiter && (
                   <Card className="p-3.5 flex flex-wrap items-center justify-between gap-2 text-xs" style={{ backgroundColor: 'var(--hs-surface-alt)' }}>
                     <span className="font-bold">Licensed HR Seat Utilization ({da?.plan_name || 'Plan'}):</span>
@@ -394,7 +407,9 @@ export const AdminCompanyDetailModal: React.FC<{
                           <td className="px-3 py-2.5 font-mono-num font-bold">{e.employee_code}</td>
                           <td className="px-2 py-2.5 min-w-0">
                             <div className="font-bold truncate">{e.full_name}</div>
-                            <div className="text-[10px] truncate" style={{ color: 'var(--hs-muted)' }}>{e.title}</div>
+                            <div className="text-[10px] truncate" style={{ color: 'var(--hs-muted)' }}>
+                              {e.title}{e.reporting_manager_name ? ` · Reports to: ${e.reporting_manager_name}` : ' · Top of Org'}
+                            </div>
                           </td>
                           <td className="px-2 py-2.5 truncate">{e.department_name}</td>
                           <td className="px-2 py-2.5">

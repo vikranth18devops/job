@@ -1684,6 +1684,8 @@ def update_company_org_structure(
 
 from app.employers.department_access import dept_access_router as _dept_access_router  # noqa: E402
 from app.employers.hrms import hrms_router as _hrms_router  # noqa: E402
+from app.employers.enterprise_hierarchy import hierarchy_router as _hierarchy_router  # noqa: E402
 
 router.include_router(_dept_access_router)
 router.include_router(_hrms_router)
+router.include_router(_hierarchy_router)

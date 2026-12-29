@@ -10,17 +10,18 @@ import {
 import {
   api, Badge, Button, Card, CompanyLogo, SkeletonCard, formatLabel, useAuth, useToast,
 } from '@hiresphere/shared-ui';
+import { TimesheetCalendar } from '../components/TimesheetCalendar';
 
 const fmtINR = (n?: number | null) =>
   new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', maximumFractionDigits: 0 }).format(Number(n || 0));
 
-const toneOf = (st?: string): 'jade' | 'indigo' | 'saffron' | 'rose' | 'neutral' => {
-  if (['present', 'approved', 'paid', 'confirmed', 'reimbursed', 'completed', 'resolved', 'on_track', 'assigned'].includes(st || '')) return 'jade';
-  if (['wfh', 'processed', 'active', 'submitted', 'in_progress', 'available'].includes(st || '')) return 'indigo';
-  if (['half_day', 'pending', 'draft', 'probation', 'medium', 'at_risk', 'open'].includes(st || '')) return 'saffron';
-  if (['absent', 'rejected', 'on_leave', 'high'].includes(st || '')) return 'rose';
-  return 'neutral';
-};
+  const toneOf = (st?: string): 'jade' | 'indigo' | 'saffron' | 'rose' | 'neutral' => {
+    if (['present', 'approved', 'paid', 'confirmed', 'reimbursed', 'completed', 'resolved', 'on_track', 'assigned'].includes(st || '')) return 'jade';
+    if (['wfh', 'processed', 'active', 'submitted', 'in_progress', 'available'].includes(st || '')) return 'indigo';
+    if (['half_day', 'pending', 'pending_manager', 'draft', 'probation', 'medium', 'at_risk', 'open'].includes(st || '')) return 'saffron';
+    if (['absent', 'rejected', 'on_leave', 'high'].includes(st || '')) return 'rose';
+    return 'neutral';
+  };
 
 /* Shared hook for all Employee HRMS pages */
 function useEmpHrms() {
@@ -170,6 +171,61 @@ export const MyDashboardPage: React.FC = () => {
         </div>
       </section>
 
+      {/* Friday EOD Timesheet Compliance Alert (Employee + Manager) */}
+      {(() => {
+        const myComp = d?.my_timesheet_compliance;
+        const tsMeta = d?.timesheet_compliance;
+        const teamLate: any[] = d?.team_late_timesheets || [];
+        return (
+          <div className="space-y-3 emp-fade-up emp-stagger-1">
+            {myComp?.is_late && (
+              <div className="rounded-2xl border border-rose-300 bg-rose-50 px-5 py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div className="space-y-0.5">
+                  <div className="text-xs font-extrabold text-rose-800 uppercase tracking-wider">
+                    ⚠ Late Timesheet — Friday EOD ({tsMeta?.friday_deadline}) Deadline Missed
+                  </div>
+                  <div className="text-xs text-rose-900">
+                    {myComp.is_submission_late
+                      ? <>You have logged <strong>{myComp.hours_logged}h / {myComp.target_hours}h</strong> this week (shortfall: <strong>{myComp.shortfall_hours}h</strong>). Please submit immediately.</>
+                      : <>You have <strong>{myComp.pending_approval_count}</strong> submitted entry(ies) awaiting manager approval from <strong>{myComp.reporting_manager_name}</strong>.</>}
+                  </div>
+                </div>
+                <Button size="sm" variant="danger" onClick={() => nav('/timesheets')}>
+                  Log Timesheet Now →
+                </Button>
+              </div>
+            )}
+
+            {teamLate.length > 0 && (
+              <Card className="p-0 overflow-hidden border-amber-300">
+                <div className="px-5 py-3 border-b bg-amber-50 flex items-center justify-between gap-2 flex-wrap">
+                  <div className="text-xs font-extrabold text-amber-900">
+                    ⚠ Manager Alert: {teamLate.length} Late / Unapproved Team Timesheet(s) (Due Friday EOD {tsMeta?.friday_deadline})
+                  </div>
+                  <Button size="sm" variant="outline" onClick={() => nav('/inbox')}>Review in Approvals Inbox →</Button>
+                </div>
+                <div className="divide-y max-h-48 overflow-y-auto" style={{ borderColor: 'var(--hs-border)' }}>
+                  {teamLate.map((r) => (
+                    <div key={r.member_id} className="px-5 py-2.5 flex items-center justify-between gap-2 text-xs">
+                      <div className="min-w-0">
+                        <strong className="truncate">{r.full_name}</strong>{' '}
+                        <span style={{ color: 'var(--hs-muted)' }}>({r.employee_code} · {r.department_name})</span>
+                      </div>
+                      <div className="flex items-center gap-2 shrink-0">
+                        <span className="font-mono-num font-bold">{r.hours_logged}h / {r.target_hours}h</span>
+                        <Badge tone={r.is_submission_late ? 'rose' : 'saffron'}>
+                          {r.is_submission_late ? 'Late · Missing' : 'Approval Overdue'}
+                        </Badge>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </Card>
+            )}
+          </div>
+        );
+      })()}
+
       {/* Quick Action Cards */}
       <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3 emp-fade-up emp-stagger-1">
         {[
@@ -307,50 +363,167 @@ export const MyAttendancePage: React.FC = () => {
   );
 };
 
-/* ── 3. LEAVES (/leaves) ── */
+/* ── 3. LEAVES (/leaves) — REPORTING MANAGER APPROVAL WORKFLOW ── */
 export const MyLeavesPage: React.FC = () => {
   const { d, me, refresh } = useEmpHrms();
   const { toast } = useToast();
   const [open, setOpen] = useState(false);
   const today = new Date().toISOString().slice(0, 10);
   const [form, setForm] = useState({ leave_type: 'casual', start_date: today, end_date: today, reason: '' });
+
   const mut = useMutation({
     mutationFn: () => api.post('/employers/hrms/leaves', { member_id: me?.member_id, ...form }),
     onSuccess: (r) => { toast(r.message, 'success'); setOpen(false); setForm({ ...form, reason: '' }); refresh(); },
     onError: (e: any) => toast(e.message, 'error'),
   });
+
+  const decideMut = useMutation({
+    mutationFn: ({ id, status }: { id: string; status: 'approved' | 'rejected' }) =>
+      api.post(`/employers/hrms/leaves/${id}/decision`, { status }),
+    onSuccess: (r) => { toast(r.message, 'success'); refresh(); },
+    onError: (e: any) => toast(e.message, 'error'),
+  });
+
   const quotas = d?.leave_quotas || { casual: 12, sick: 10, earned: 18, comp_off: 4 };
+  const myBal = d?.my_leave_balances || {};
   const leaves: any[] = d?.leaves || [];
+  const teamPending: any[] = d?.team_pending_leaves || [];
+  const chain: any[] = me?.reporting_chain || [];
+
+  const leaveLabel = (st: string) =>
+    st === 'pending_manager' || st === 'pending'
+      ? 'Pending Manager'
+      : st === 'approved'
+        ? 'Approved & Applied'
+        : formatLabel(st);
+
   return (
     <div className="space-y-4 emp-fade-up">
       <div className="flex items-center justify-between flex-wrap gap-2">
-        <div><h1 className="text-2xl font-extrabold">Leave &amp; Time Off</h1><p className="text-xs" style={{ color: 'var(--hs-muted)' }}>Check annual balances, submit requests &amp; track approvals.</p></div>
+        <div>
+          <h1 className="text-2xl font-extrabold">Leave &amp; Time Off</h1>
+          <p className="text-xs" style={{ color: 'var(--hs-muted)' }}>
+            Leave requests go to your Reporting Manager — balance &amp; attendance update only after approval.
+          </p>
+        </div>
         <Button variant="jade" size="sm" onClick={() => setOpen(true)}><Plus className="w-4 h-4" /> Apply Leave</Button>
       </div>
+
+      {/* Reporting Manager & Approval Chain Strip */}
+      <Card className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3" style={{ backgroundColor: 'var(--hs-surface-alt)' }}>
+        <div className="space-y-1">
+          <div className="text-[10px] font-extrabold uppercase tracking-wider" style={{ color: 'var(--hs-muted)' }}>
+            Reporting Structure &amp; Leave Approval Chain
+          </div>
+          <div className="flex items-center gap-2 flex-wrap text-xs font-bold">
+            <span className="px-2.5 py-1 rounded-lg bg-teal-600 text-white">{me?.full_name || 'You'}</span>
+            {chain.length === 0 ? (
+              <span className="text-xs font-normal" style={{ color: 'var(--hs-muted)' }}>→ Top of Organization (HR Admin approves)</span>
+            ) : (
+              chain.map((mgr) => (
+                <React.Fragment key={mgr.member_id}>
+                  <span style={{ color: 'var(--hs-muted)' }}>→</span>
+                  <span className="px-2.5 py-1 rounded-lg bg-white border" style={{ borderColor: 'var(--hs-border)' }}>
+                    {mgr.full_name} <span className="font-normal text-[10.5px]" style={{ color: 'var(--hs-muted)' }}>({mgr.title})</span>
+                  </span>
+                </React.Fragment>
+              ))
+            )}
+          </div>
+        </div>
+        <Badge tone="indigo">Approval Required</Badge>
+      </Card>
+
+      {/* Real Leave Balances (Only Deducted AFTER Approval) */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
-        {[{ l: 'Casual', v: quotas.casual, c: '#2563EB' }, { l: 'Sick', v: quotas.sick, c: '#059669' }, { l: 'Earned', v: quotas.earned, c: '#7C3AED' }, { l: 'Comp Off', v: quotas.comp_off, c: '#EA580C' }].map((qItem) => (
-          <Card key={qItem.l} className="p-4 emp-lift"><div className="text-[10.5px] font-bold uppercase" style={{ color: 'var(--hs-muted)' }}>{qItem.l} Leave</div><div className="text-2xl font-extrabold font-mono-num mt-1" style={{ color: qItem.c }}>{qItem.v}d</div><div className="text-[10.5px]" style={{ color: 'var(--hs-muted)' }}>Annual quota</div></Card>
-        ))}
+        {[
+          { k: 'casual', l: 'Casual', c: '#2563EB' },
+          { k: 'sick', l: 'Sick', c: '#059669' },
+          { k: 'earned', l: 'Earned', c: '#7C3AED' },
+          { k: 'comp_off', l: 'Comp Off', c: '#EA580C' },
+        ].map((qItem) => {
+          const b = myBal[qItem.k] || { quota: quotas[qItem.k] || 0, used: 0, pending: 0, remaining: quotas[qItem.k] || 0 };
+          return (
+            <Card key={qItem.l} className="p-4 emp-lift space-y-1">
+              <div className="text-[10.5px] font-bold uppercase" style={{ color: 'var(--hs-muted)' }}>{qItem.l} Leave</div>
+              <div className="text-2xl font-extrabold font-mono-num" style={{ color: qItem.c }}>{b.remaining} / {b.quota}d</div>
+              <div className="text-[10.5px]" style={{ color: 'var(--hs-muted)' }}>
+                {b.used} used {b.pending > 0 ? `· ${b.pending} pending` : '· available'}
+              </div>
+              <div className="h-1.5 rounded-full overflow-hidden mt-1" style={{ backgroundColor: 'var(--hs-surface-alt)' }}>
+                <div className="h-full rounded-full emp-bar-grow" style={{ width: `${b.quota > 0 ? (b.remaining / b.quota) * 100 : 0}%`, backgroundColor: qItem.c }} />
+              </div>
+            </Card>
+          );
+        })}
       </div>
+
+      {/* Manager Approvals Queue (shown when logged-in employee has direct reports with pending leave) */}
+      {teamPending.length > 0 && (
+        <Card className="p-0 overflow-hidden border-amber-300">
+          <div className="px-5 py-3 border-b bg-amber-50 flex items-center justify-between" style={{ borderColor: 'var(--hs-border)' }}>
+            <h3 className="font-extrabold text-sm text-amber-900">Pending Team Approvals — Action Required ({teamPending.length})</h3>
+            <Badge tone="saffron">Reporting Manager</Badge>
+          </div>
+          <div className="divide-y" style={{ borderColor: 'var(--hs-border)' }}>
+            {teamPending.map((lv) => (
+              <div key={lv.id} className="px-5 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs">
+                <div>
+                  <div className="font-bold">{lv.full_name} · {formatLabel(lv.leave_type)} ({lv.days}d)</div>
+                  <div className="text-[11px] font-mono-num" style={{ color: 'var(--hs-muted)' }}>{lv.start_date} → {lv.end_date} · {lv.reason}</div>
+                </div>
+                <div className="flex gap-1.5 shrink-0">
+                  <Button size="sm" variant="jade" loading={decideMut.isPending} onClick={() => decideMut.mutate({ id: lv.id, status: 'approved' })}>Approve &amp; Apply</Button>
+                  <Button size="sm" variant="danger" loading={decideMut.isPending} onClick={() => decideMut.mutate({ id: lv.id, status: 'rejected' })}>Reject</Button>
+                </div>
+              </div>
+            ))}
+          </div>
+        </Card>
+      )}
+
+      {/* My Leave History */}
       <Card className="p-0 overflow-hidden">
-        <div className="px-5 py-3 border-b font-extrabold text-sm" style={{ borderColor: 'var(--hs-border)' }}>Leave History ({leaves.length})</div>
+        <div className="px-5 py-3 border-b font-extrabold text-sm" style={{ borderColor: 'var(--hs-border)' }}>My Leave History ({leaves.length})</div>
         <table className="w-full table-fixed text-xs text-left border-collapse">
-          <thead><tr className="border-b uppercase text-[10px] font-bold" style={{ color: 'var(--hs-muted)', borderColor: 'var(--hs-border)', backgroundColor: 'var(--hs-surface-alt)' }}><th className="px-4 py-2.5 w-[20%]">Employee</th><th className="px-2 py-2.5 w-[15%]">Type</th><th className="px-2 py-2.5 w-[25%]">Dates</th><th className="px-2 py-2.5 w-[26%]">Reason</th><th className="px-4 py-2.5 w-[14%] text-center">Status</th></tr></thead>
+          <thead>
+            <tr className="border-b uppercase text-[10px] font-bold" style={{ color: 'var(--hs-muted)', borderColor: 'var(--hs-border)', backgroundColor: 'var(--hs-surface-alt)' }}>
+              <th className="px-4 py-2.5 w-[15%]">Type</th>
+              <th className="px-2 py-2.5 w-[23%]">Dates</th>
+              <th className="px-2 py-2.5 w-[22%]">Reporting Manager</th>
+              <th className="px-2 py-2.5 w-[22%]">Reason</th>
+              <th className="px-4 py-2.5 w-[18%] text-center">Status</th>
+            </tr>
+          </thead>
           <tbody className="divide-y" style={{ borderColor: 'var(--hs-border)' }}>
-            {leaves.map((lv) => <tr key={lv.id}><td className="px-4 py-3 font-bold truncate">{lv.full_name}</td><td className="px-2 py-3">{formatLabel(lv.leave_type)}</td><td className="px-2 py-3 font-mono-num">{lv.start_date} → {lv.end_date} ({lv.days}d)</td><td className="px-2 py-3 truncate">{lv.reason}</td><td className="px-4 py-3 text-center"><Badge tone={toneOf(lv.status)}>{formatLabel(lv.status)}</Badge></td></tr>)}
+            {leaves.length === 0 ? (
+              <tr><td colSpan={5} className="p-8 text-center" style={{ color: 'var(--hs-muted)' }}>No leave requests yet.</td></tr>
+            ) : leaves.map((lv) => (
+              <tr key={lv.id}>
+                <td className="px-4 py-3 font-bold">{formatLabel(lv.leave_type)}</td>
+                <td className="px-2 py-3 font-mono-num">{lv.start_date} → {lv.end_date} ({lv.days}d)</td>
+                <td className="px-2 py-3 truncate">{lv.reporting_manager_name || 'Company Owner'}</td>
+                <td className="px-2 py-3 truncate">{lv.reason}</td>
+                <td className="px-4 py-3 text-center"><Badge tone={toneOf(lv.status)}>{leaveLabel(lv.status)}</Badge></td>
+              </tr>
+            ))}
           </tbody>
         </table>
       </Card>
+
       {open && (
-        <Modal title="Apply for Leave" onClose={() => setOpen(false)}>
+        <Modal title="Apply for Leave (Manager Approval Required)" onClose={() => setOpen(false)}>
           <div className="space-y-3 text-xs">
+            <div className="p-3 rounded-xl bg-sky-50 border border-sky-200 text-sky-900">
+              This request will be sent to <strong>{me?.reporting_manager_name || 'Company Owner / HR Admin'}</strong>. Your leave balance &amp; attendance will only update <strong>after approval</strong>.
+            </div>
             <select value={form.leave_type} onChange={(e) => setForm({ ...form, leave_type: e.target.value })} className="w-full px-3 py-2 rounded-xl border font-bold" style={{ backgroundColor: 'var(--hs-surface-alt)', borderColor: 'var(--hs-border)' }}><option value="casual">Casual Leave</option><option value="sick">Sick Leave</option><option value="earned">Earned Leave</option><option value="comp_off">Comp Off</option><option value="unpaid">Unpaid Leave</option></select>
             <div className="grid grid-cols-2 gap-2">
               <input type="date" value={form.start_date} onChange={(e) => setForm({ ...form, start_date: e.target.value })} className="px-3 py-2 rounded-xl border" style={{ backgroundColor: 'var(--hs-surface-alt)', borderColor: 'var(--hs-border)' }} />
               <input type="date" value={form.end_date} onChange={(e) => setForm({ ...form, end_date: e.target.value })} className="px-3 py-2 rounded-xl border" style={{ backgroundColor: 'var(--hs-surface-alt)', borderColor: 'var(--hs-border)' }} />
             </div>
             <textarea rows={3} value={form.reason} onChange={(e) => setForm({ ...form, reason: e.target.value })} placeholder="Reason…" className="w-full px-3 py-2 rounded-xl border" style={{ backgroundColor: 'var(--hs-surface-alt)', borderColor: 'var(--hs-border)' }} />
-            <div className="flex justify-end gap-2"><Button size="sm" variant="outline" onClick={() => setOpen(false)}>Cancel</Button><Button size="sm" variant="jade" loading={mut.isPending} onClick={() => mut.mutate()}>Submit Request</Button></div>
+            <div className="flex justify-end gap-2"><Button size="sm" variant="outline" onClick={() => setOpen(false)}>Cancel</Button><Button size="sm" variant="jade" loading={mut.isPending} onClick={() => mut.mutate()}>Submit for Approval</Button></div>
           </div>
         </Modal>
       )}
@@ -484,39 +657,135 @@ export const MyPayrollPage: React.FC = () => {
   );
 };
 
-/* ── 5. TIMESHEETS (/timesheets) ── */
+/* ── 5. TIMESHEETS (/timesheets) — PROJECT CODE ASSIGNED BY REPORTING MANAGER ── */
 export const MyTimesheetsPage: React.FC = () => {
   const { d, me, refresh } = useEmpHrms();
   const { toast } = useToast();
   const [open, setOpen] = useState(false);
-  const [form, setForm] = useState({ project: '', task: '', hours: '4' });
+  const [prjModal, setPrjModal] = useState(false);
+
+  const myProjects: any[] = d?.my_projects || [];
+  const directReports: any[] = d?.direct_reports || [];
+  const items: any[] = d?.timesheets || [];
+
+  const [form, setForm] = useState({ project_code: '', task: '', hours: '4' });
+  const [prjForm, setPrjForm] = useState({ code: '', name: '', client_or_dept: 'Internal', billable: true });
+
+  const selectedCode = form.project_code || myProjects[0]?.code || '';
+
   const mut = useMutation({
-    mutationFn: () => api.post('/employers/hrms/timesheets', { member_id: me?.member_id, project: form.project, task: form.task, work_date: new Date().toISOString().slice(0, 10), hours: Number(form.hours), billable: true }),
-    onSuccess: (r) => { toast(r.message, 'success'); setOpen(false); setForm({ project: '', task: '', hours: '4' }); refresh(); },
+    mutationFn: () =>
+      api.post('/employers/hrms/timesheets', {
+        member_id: me?.member_id,
+        project_code: selectedCode,
+        task: form.task,
+        work_date: new Date().toISOString().slice(0, 10),
+        hours: Number(form.hours),
+      }),
+    onSuccess: (r) => { toast(r.message, 'success'); setOpen(false); setForm({ project_code: '', task: '', hours: '4' }); refresh(); },
     onError: (e: any) => toast(e.message, 'error'),
   });
-  const items: any[] = d?.timesheets || [];
+
+  const addPrjMut = useMutation({
+    mutationFn: () =>
+      api.post('/employers/hrms/projects', {
+        ...prjForm,
+        assigned_member_ids: directReports.map((r) => r.member_id),
+      }),
+    onSuccess: (r) => { toast(r.message, 'success'); setPrjModal(false); setPrjForm({ code: '', name: '', client_or_dept: 'Internal', billable: true }); refresh(); },
+    onError: (e: any) => toast(e.message, 'error'),
+  });
+
   return (
     <div className="space-y-4 emp-fade-up">
       <div className="flex items-center justify-between flex-wrap gap-2">
-        <div><h1 className="text-2xl font-extrabold">Timesheets</h1><p className="text-xs" style={{ color: 'var(--hs-muted)' }}>Total logged: <strong>{d?.summary?.timesheet_hours ?? 0} hrs</strong></p></div>
-        <Button size="sm" variant="jade" onClick={() => setOpen(true)}><Plus className="w-4 h-4" /> Log Hours</Button>
+        <div>
+          <h1 className="text-2xl font-extrabold">Timesheets</h1>
+          <p className="text-xs" style={{ color: 'var(--hs-muted)' }}>
+            Log hours strictly against Project Codes assigned by your Reporting Manager ({me?.reporting_manager_name || 'Company Owner'}). Total logged: <strong>{d?.summary?.timesheet_hours ?? 0} hrs</strong>
+          </p>
+        </div>
+        <div className="flex gap-2">
+          {directReports.length > 0 && (
+            <Button size="sm" variant="outline" onClick={() => setPrjModal(true)}>
+              <Plus className="w-3.5 h-3.5" /> Issue Project Code
+            </Button>
+          )}
+          <Button size="sm" variant="jade" disabled={myProjects.length === 0} onClick={() => setOpen(true)}>
+            <Plus className="w-4 h-4" /> Log Hours
+          </Button>
+        </div>
       </div>
-      <Card className="p-0 overflow-hidden">
-        <table className="w-full table-fixed text-xs text-left border-collapse">
-          <thead><tr className="border-b uppercase text-[10px] font-bold" style={{ color: 'var(--hs-muted)', borderColor: 'var(--hs-border)', backgroundColor: 'var(--hs-surface-alt)' }}><th className="px-4 py-2.5 w-[20%]">Date</th><th className="px-2 py-2.5 w-[26%]">Project</th><th className="px-2 py-2.5 w-[28%]">Task</th><th className="px-2 py-2.5 w-[12%] text-right">Hours</th><th className="px-4 py-2.5 w-[14%] text-center">Status</th></tr></thead>
-          <tbody className="divide-y" style={{ borderColor: 'var(--hs-border)' }}>
-            {items.map((ts) => <tr key={ts.id}><td className="px-4 py-3 font-mono-num">{ts.work_date}</td><td className="px-2 py-3 font-bold truncate">{ts.project}</td><td className="px-2 py-3 truncate" style={{ color: 'var(--hs-muted)' }}>{ts.task}</td><td className="px-2 py-3 text-right font-mono-num font-bold">{ts.hours}h</td><td className="px-4 py-3 text-center"><Badge tone={toneOf(ts.status)}>{formatLabel(ts.status)}</Badge></td></tr>)}
-          </tbody>
-        </table>
-      </Card>
+
+      {/* Assigned Project Codes Strip */}
+      <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-3">
+        {myProjects.length === 0 ? (
+          <Card className="p-4 text-xs sm:col-span-2 lg:col-span-3" style={{ color: 'var(--hs-muted)' }}>
+            No project codes assigned yet. Ask your Reporting Manager (<strong>{me?.reporting_manager_name || 'Manager'}</strong>) to provide &amp; assign a project code before logging time.
+          </Card>
+        ) : (
+          myProjects.map((p) => (
+            <Card key={p.id} className="p-4 emp-lift space-y-1.5">
+              <div className="flex items-center justify-between gap-2">
+                <span className="font-mono-num text-xs font-extrabold px-2 py-0.5 rounded-lg" style={{ backgroundColor: 'var(--hs-indigo-soft)', color: 'var(--hs-indigo)' }}>
+                  {p.code}
+                </span>
+                <Badge tone={p.billable ? 'jade' : 'neutral'}>{p.billable ? 'Billable' : 'Internal'}</Badge>
+              </div>
+              <div className="font-extrabold text-sm truncate">{p.name}</div>
+              <div className="text-[11px] flex justify-between" style={{ color: 'var(--hs-muted)' }}>
+                <span>Mgr: <strong>{p.manager_name}</strong></span>
+                <span className="font-mono-num font-bold">{p.total_hours_logged ?? 0}h logged</span>
+              </div>
+            </Card>
+          ))
+        )}
+      </div>
+
+      <TimesheetCalendar
+        memberId={me?.member_id}
+        myProjects={myProjects}
+        timesheets={items}
+        onRefresh={refresh}
+      />
+
       {open && (
-        <Modal title="Log Work Hours" onClose={() => setOpen(false)}>
+        <Modal title="Log Work Hours by Project Code" onClose={() => setOpen(false)}>
           <div className="space-y-3 text-xs">
-            <input value={form.project} onChange={(e) => setForm({ ...form, project: e.target.value })} placeholder="Project name" className="w-full px-3 py-2 rounded-xl border" style={{ backgroundColor: 'var(--hs-surface-alt)', borderColor: 'var(--hs-border)' }} />
+            <label className="block space-y-1">
+              <span className="font-bold">Project Code (Assigned by Manager)</span>
+              <select
+                value={selectedCode}
+                onChange={(e) => setForm({ ...form, project_code: e.target.value })}
+                className="w-full px-3 py-2 rounded-xl border font-bold"
+                style={{ backgroundColor: 'var(--hs-surface-alt)', borderColor: 'var(--hs-border)' }}
+              >
+                {myProjects.map((p) => (
+                  <option key={p.id} value={p.code}>{p.code} — {p.name}</option>
+                ))}
+              </select>
+            </label>
             <input value={form.task} onChange={(e) => setForm({ ...form, task: e.target.value })} placeholder="Task description" className="w-full px-3 py-2 rounded-xl border" style={{ backgroundColor: 'var(--hs-surface-alt)', borderColor: 'var(--hs-border)' }} />
-            <input type="number" step="0.5" value={form.hours} onChange={(e) => setForm({ ...form, hours: e.target.value })} placeholder="Hours" className="w-full px-3 py-2 rounded-xl border" style={{ backgroundColor: 'var(--hs-surface-alt)', borderColor: 'var(--hs-border)' }} />
-            <div className="flex justify-end gap-2"><Button size="sm" variant="outline" onClick={() => setOpen(false)}>Cancel</Button><Button size="sm" variant="jade" loading={mut.isPending} onClick={() => mut.mutate()}>Log Hours</Button></div>
+            <input type="number" step="0.5" min="0.5" max="24" value={form.hours} onChange={(e) => setForm({ ...form, hours: e.target.value })} placeholder="Hours" className="w-full px-3 py-2 rounded-xl border" style={{ backgroundColor: 'var(--hs-surface-alt)', borderColor: 'var(--hs-border)' }} />
+            <div className="flex justify-end gap-2">
+              <Button size="sm" variant="outline" onClick={() => setOpen(false)}>Cancel</Button>
+              <Button size="sm" variant="jade" loading={mut.isPending} disabled={!selectedCode || !form.task} onClick={() => mut.mutate()}>Log Hours</Button>
+            </div>
+          </div>
+        </Modal>
+      )}
+
+      {prjModal && (
+        <Modal title="Issue Project Code to Direct Reports" onClose={() => setPrjModal(false)}>
+          <div className="space-y-3 text-xs">
+            <input value={prjForm.code} onChange={(e) => setPrjForm({ ...prjForm, code: e.target.value.toUpperCase() })} placeholder="Project Code (e.g. KAL1-AZP-305)" className="w-full px-3 py-2 rounded-xl border font-mono-num" style={{ backgroundColor: 'var(--hs-surface-alt)', borderColor: 'var(--hs-border)' }} />
+            <input value={prjForm.name} onChange={(e) => setPrjForm({ ...prjForm, name: e.target.value })} placeholder="Project Name" className="w-full px-3 py-2 rounded-xl border" style={{ backgroundColor: 'var(--hs-surface-alt)', borderColor: 'var(--hs-border)' }} />
+            <input value={prjForm.client_or_dept} onChange={(e) => setPrjForm({ ...prjForm, client_or_dept: e.target.value })} placeholder="Client or Department" className="w-full px-3 py-2 rounded-xl border" style={{ backgroundColor: 'var(--hs-surface-alt)', borderColor: 'var(--hs-border)' }} />
+            <label className="flex items-center gap-2 font-semibold"><input type="checkbox" checked={prjForm.billable} onChange={(e) => setPrjForm({ ...prjForm, billable: e.target.checked })} /> Billable project</label>
+            <div className="flex justify-end gap-2">
+              <Button size="sm" variant="outline" onClick={() => setPrjModal(false)}>Cancel</Button>
+              <Button size="sm" variant="jade" loading={addPrjMut.isPending} onClick={() => addPrjMut.mutate()}>Issue Code</Button>
+            </div>
           </div>
         </Modal>
       )}
@@ -567,7 +836,7 @@ export const MyExpensesPage: React.FC = () => {
   );
 };
 
-/* ── 7. OKRs (/okrs) ── */
+/* ── 7. OKRs (/okrs) — REPORTING MANAGER APPROVAL REQUIRED ── */
 export const MyOkrsPage: React.FC = () => {
   const { d, me, refresh } = useEmpHrms();
   const { toast } = useToast();
@@ -575,7 +844,7 @@ export const MyOkrsPage: React.FC = () => {
   const [form, setForm] = useState({ objective: '', key_result: '', progress: '25' });
   const addMut = useMutation({
     mutationFn: () => api.post('/employers/hrms/okrs', { member_id: me?.member_id, quarter: 'Q4 2026', objective: form.objective, key_result: form.key_result, progress: Number(form.progress), rating: 4 }),
-    onSuccess: (r) => { toast(r.message, 'success'); setOpen(false); refresh(); },
+    onSuccess: (r) => { toast(r.message, 'success'); setOpen(false); setForm({ objective: '', key_result: '', progress: '25' }); refresh(); },
     onError: (e: any) => toast(e.message, 'error'),
   });
   const updMut = useMutation({
@@ -583,40 +852,94 @@ export const MyOkrsPage: React.FC = () => {
     onSuccess: (r) => { toast(r.message, 'success'); refresh(); },
     onError: (e: any) => toast(e.message, 'error'),
   });
+  const decMut = useMutation({
+    mutationFn: ({ id, status }: { id: string; status: 'approved' | 'rejected' | 'revision_requested' }) =>
+      api.post(`/employers/hrms/okrs/${id}/decision`, { status }),
+    onSuccess: (r) => { toast(r.message, 'success'); refresh(); },
+    onError: (e: any) => toast(e.message, 'error'),
+  });
   const okrs: any[] = d?.okrs || [];
+  const pOkrs: any[] = d?.team_pending_okrs || [];
   return (
     <div className="space-y-4 emp-fade-up">
       <div className="flex items-center justify-between flex-wrap gap-2">
-        <div><h1 className="text-2xl font-extrabold">Goals &amp; OKRs</h1><p className="text-xs" style={{ color: 'var(--hs-muted)' }}>Track quarterly objectives &amp; update progress.</p></div>
-        <Button size="sm" variant="jade" onClick={() => setOpen(true)}><Plus className="w-4 h-4" /> Add Goal</Button>
+        <div>
+          <h1 className="text-2xl font-extrabold">Goals &amp; OKRs</h1>
+          <p className="text-xs" style={{ color: 'var(--hs-muted)' }}>
+            New Goals &amp; OKRs require Reporting Manager ({me?.reporting_manager_name || 'Company Owner'}) approval before activation.
+          </p>
+        </div>
+        <Button size="sm" variant="jade" onClick={() => setOpen(true)}><Plus className="w-4 h-4" /> Submit Goal / OKR</Button>
       </div>
-      <div className="grid md:grid-cols-2 gap-4">
-        {okrs.map((o) => (
-          <Card key={o.id} className="p-5 space-y-3 emp-lift">
-            <div className="flex justify-between gap-2">
-              <div className="flex gap-1.5"><Badge tone="indigo">{o.quarter}</Badge><Badge tone={toneOf(o.status)}>{formatLabel(o.status)}</Badge></div>
-              <div className="flex text-amber-500">{Array.from({ length: o.rating || 0 }).map((_, i) => <Star key={i} className="w-3.5 h-3.5 fill-current" />)}</div>
-            </div>
-            <div><h3 className="font-extrabold text-sm">{o.objective}</h3><p className="text-xs mt-0.5" style={{ color: 'var(--hs-muted)' }}>{o.key_result}</p></div>
-            <div className="space-y-1.5">
-              <div className="flex justify-between text-xs"><span>{o.owner_name}</span><strong className="font-mono-num">{o.progress}%</strong></div>
-              <div className="h-2.5 rounded-full overflow-hidden" style={{ backgroundColor: 'var(--hs-surface-alt)' }}><div className="h-full rounded-full emp-bar-grow" style={{ width: `${o.progress}%`, backgroundColor: o.progress >= 50 ? '#059669' : '#EA580C' }} /></div>
-              <div className="flex justify-end gap-1.5 pt-1">
-                <Button size="sm" variant="outline" onClick={() => updMut.mutate({ id: o.id, progress: Math.max(0, o.progress - 10) })}>-10%</Button>
-                <Button size="sm" variant="outline" onClick={() => updMut.mutate({ id: o.id, progress: Math.min(100, o.progress + 10) })}>+10%</Button>
-                <Button size="sm" variant="jade" onClick={() => updMut.mutate({ id: o.id, progress: 100 })}>Complete</Button>
+
+      {pOkrs.length > 0 && (
+        <Card className="p-0 overflow-hidden border-amber-300">
+          <div className="px-5 py-3 border-b bg-amber-50 flex items-center justify-between">
+            <h3 className="font-extrabold text-sm text-amber-900">Team Goals Awaiting Your Approval ({pOkrs.length})</h3>
+            <Badge tone="saffron">Reporting Manager</Badge>
+          </div>
+          <div className="divide-y" style={{ borderColor: 'var(--hs-border)' }}>
+            {pOkrs.map((o) => (
+              <div key={o.id} className="px-5 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs">
+                <div><strong>{o.owner_name}</strong> · {o.objective}</div>
+                <div className="flex gap-1.5">
+                  <Button size="sm" variant="jade" onClick={() => decMut.mutate({ id: o.id, status: 'approved' })}>Approve</Button>
+                  <Button size="sm" variant="outline" onClick={() => decMut.mutate({ id: o.id, status: 'revision_requested' })}>Revise</Button>
+                  <Button size="sm" variant="danger" onClick={() => decMut.mutate({ id: o.id, status: 'rejected' })}>Reject</Button>
+                </div>
               </div>
-            </div>
-          </Card>
-        ))}
+            ))}
+          </div>
+        </Card>
+      )}
+
+      <div className="grid md:grid-cols-2 gap-4">
+        {okrs.map((o) => {
+          const appr = o.approval_status || 'approved';
+          return (
+            <Card key={o.id} className="p-5 space-y-3 emp-lift">
+              <div className="flex justify-between gap-2">
+                <div className="flex gap-1.5 flex-wrap">
+                  <Badge tone="indigo">{o.quarter}</Badge>
+                  <Badge tone={appr === 'approved' ? 'jade' : appr === 'rejected' ? 'rose' : 'saffron'}>
+                    {appr === 'pending_manager' ? 'Pending Manager' : formatLabel(appr)}
+                  </Badge>
+                  <Badge tone={toneOf(o.status)}>{formatLabel(o.status)}</Badge>
+                </div>
+                <div className="flex text-amber-500 shrink-0">{Array.from({ length: o.rating || 0 }).map((_, i) => <Star key={i} className="w-3.5 h-3.5 fill-current" />)}</div>
+              </div>
+              <div>
+                <h3 className="font-extrabold text-sm">{o.objective}</h3>
+                <p className="text-xs mt-0.5" style={{ color: 'var(--hs-muted)' }}>{o.key_result}</p>
+                <div className="text-[10.5px] mt-1" style={{ color: 'var(--hs-muted)' }}>
+                  Approver: <strong>{o.decided_by || o.reporting_manager_name || 'Company Owner'}</strong>
+                </div>
+              </div>
+              <div className="space-y-1.5">
+                <div className="flex justify-between text-xs"><span>{o.owner_name}</span><strong className="font-mono-num">{o.progress}%</strong></div>
+                <div className="h-2.5 rounded-full overflow-hidden" style={{ backgroundColor: 'var(--hs-surface-alt)' }}><div className="h-full rounded-full emp-bar-grow" style={{ width: `${o.progress}%`, backgroundColor: o.progress >= 50 ? '#059669' : '#EA580C' }} /></div>
+                {appr === 'approved' && (
+                  <div className="flex justify-end gap-1.5 pt-1">
+                    <Button size="sm" variant="outline" onClick={() => updMut.mutate({ id: o.id, progress: Math.max(0, o.progress - 10) })}>-10%</Button>
+                    <Button size="sm" variant="outline" onClick={() => updMut.mutate({ id: o.id, progress: Math.min(100, o.progress + 10) })}>+10%</Button>
+                    <Button size="sm" variant="jade" onClick={() => updMut.mutate({ id: o.id, progress: 100 })}>Complete</Button>
+                  </div>
+                )}
+              </div>
+            </Card>
+          );
+        })}
       </div>
       {open && (
-        <Modal title="Add Quarterly Goal" onClose={() => setOpen(false)}>
+        <Modal title="Submit Goal / OKR for Manager Approval" onClose={() => setOpen(false)}>
           <div className="space-y-3 text-xs">
+            <div className="p-2.5 rounded-xl bg-sky-50 border border-sky-200 text-sky-900">
+              Sent to <strong>{me?.reporting_manager_name || 'Company Owner'}</strong> for review before becoming active.
+            </div>
             <input value={form.objective} onChange={(e) => setForm({ ...form, objective: e.target.value })} placeholder="Objective" className="w-full px-3 py-2 rounded-xl border" style={{ backgroundColor: 'var(--hs-surface-alt)', borderColor: 'var(--hs-border)' }} />
             <textarea rows={2} value={form.key_result} onChange={(e) => setForm({ ...form, key_result: e.target.value })} placeholder="Key Result" className="w-full px-3 py-2 rounded-xl border" style={{ backgroundColor: 'var(--hs-surface-alt)', borderColor: 'var(--hs-border)' }} />
             <input type="number" min={0} max={100} value={form.progress} onChange={(e) => setForm({ ...form, progress: e.target.value })} className="w-full px-3 py-2 rounded-xl border" style={{ backgroundColor: 'var(--hs-surface-alt)', borderColor: 'var(--hs-border)' }} />
-            <div className="flex justify-end gap-2"><Button size="sm" variant="outline" onClick={() => setOpen(false)}>Cancel</Button><Button size="sm" variant="jade" loading={addMut.isPending} onClick={() => addMut.mutate()}>Save OKR</Button></div>
+            <div className="flex justify-end gap-2"><Button size="sm" variant="outline" onClick={() => setOpen(false)}>Cancel</Button><Button size="sm" variant="jade" loading={addMut.isPending} onClick={() => addMut.mutate()}>Submit for Approval</Button></div>
           </div>
         </Modal>
       )}
@@ -746,6 +1069,7 @@ export const MyProfilePage: React.FC = () => {
             ['Employee Code', me?.employee_code],
             ['Company', d?.company_name],
             ['Work Email', me?.email],
+            ['Reporting Manager', me?.reporting_manager_name ? `${me.reporting_manager_name} (${me.reporting_manager_title || 'Manager'})` : 'Top of Organization'],
             ['Employment Type', me?.employment_type],
             ['Date of Joining', me?.date_of_joining],
             ['Shift Timing', me?.shift],

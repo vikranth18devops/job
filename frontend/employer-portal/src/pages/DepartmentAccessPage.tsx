@@ -172,15 +172,28 @@ export const DepartmentAccessPage: React.FC = () => {
             <KeyRound className="w-3 h-3" /> Reset PW
           </Button>
           {a.role_code !== 'employer_owner' && (
-            <button
-              type="button"
-              onClick={() => toggleStatusMut.mutate(a.member_id)}
-              title={a.is_active ? 'Disable Login' : 'Activate Login'}
-              className="p-1.5 rounded-lg border transition hover:bg-black/[0.04]"
-              style={{ borderColor: 'var(--hs-border)', color: a.is_active ? '#EA580C' : '#059669' }}
-            >
-              {a.is_active ? <ShieldOff className="w-3.5 h-3.5" /> : <ShieldCheck className="w-3.5 h-3.5" />}
-            </button>
+            <>
+              <button
+                type="button"
+                onClick={() => toggleStatusMut.mutate(a.member_id)}
+                title={a.is_active ? 'Disable Login' : 'Activate Login'}
+                className="p-1.5 rounded-lg border transition hover:bg-black/[0.04]"
+                style={{ borderColor: 'var(--hs-border)', color: a.is_active ? '#EA580C' : '#059669' }}
+              >
+                {a.is_active ? <ShieldOff className="w-3.5 h-3.5" /> : <ShieldCheck className="w-3.5 h-3.5" />}
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  if (window.confirm(`Revoke access and remove ${a.full_name} (${a.email})?`)) revokeMut.mutate(a.member_id);
+                }}
+                title="Remove / Revoke Access"
+                className="p-1.5 rounded-lg border transition hover:bg-rose-50 text-rose-600"
+                style={{ borderColor: 'var(--hs-border)' }}
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+              </button>
+            </>
           )}
         </div>
       )}
@@ -314,18 +327,17 @@ export const DepartmentAccessPage: React.FC = () => {
               {departments.map((d) => {
                 const selected = activeDept?.id === d.id;
                 return (
-                  <button
+                  <div
                     key={d.id}
-                    type="button"
                     onClick={() => setSelectedDeptId(d.id)}
-                    className="w-full p-3 rounded-xl border text-left transition flex items-start justify-between gap-2"
+                    className="w-full p-3 rounded-xl border text-left transition flex items-start justify-between gap-2 cursor-pointer"
                     style={
                       selected
                         ? { backgroundColor: 'var(--hs-indigo-soft)', borderColor: d.color || 'var(--hs-indigo)' }
                         : { backgroundColor: 'var(--hs-surface-alt)', borderColor: 'var(--hs-border)' }
                     }
                   >
-                    <div className="min-w-0 space-y-1">
+                    <div className="min-w-0 space-y-1 flex-1">
                       <div className="flex items-center gap-2 flex-wrap">
                         <span className="w-2.5 h-2.5 rounded-full shrink-0" style={{ backgroundColor: d.color || '#2563EB' }} />
                         <span className="font-extrabold text-sm truncate">{d.name}</span>
@@ -339,7 +351,33 @@ export const DepartmentAccessPage: React.FC = () => {
                         {d.subteams_count} subteam(s) · <strong style={{ color: 'var(--hs-ink)' }}>{d.members_count}</strong> member(s)
                       </div>
                     </div>
-                  </button>
+                    {canManage && (
+                      <div className="flex items-center gap-1 shrink-0" onClick={(e) => e.stopPropagation()}>
+                        <button
+                          type="button"
+                          onClick={() => setDeptModal({ mode: 'edit', dept: d })}
+                          title={`Edit ${d.name}`}
+                          className="p-1 rounded-lg border bg-white hover:bg-slate-50"
+                          style={{ borderColor: 'var(--hs-border)' }}
+                        >
+                          <Edit3 className="w-3 h-3" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (window.confirm(`Delete department '${d.name}'? Its members will become unassigned.`)) {
+                              deleteDeptMut.mutate(d.id);
+                            }
+                          }}
+                          title={`Delete ${d.name}`}
+                          className="p-1 rounded-lg border bg-white hover:bg-rose-50 text-rose-600"
+                          style={{ borderColor: 'var(--hs-border)' }}
+                        >
+                          <Trash2 className="w-3 h-3" />
+                        </button>
+                      </div>
+                    )}
+                  </div>
                 );
               })}
             </div>
@@ -372,21 +410,20 @@ export const DepartmentAccessPage: React.FC = () => {
                           <UserPlus className="w-3.5 h-3.5" /> Add Login
                         </Button>
                         <Button size="sm" variant="outline" onClick={() => setDeptModal({ mode: 'edit', dept: activeDept })} title="Edit Department">
-                          <Edit3 className="w-3.5 h-3.5" />
+                          <Edit3 className="w-3.5 h-3.5" /> Edit
                         </Button>
-                        {activeDept.kind === 'custom' && (
-                          <Button
-                            size="sm"
-                            variant="danger"
-                            onClick={() => {
-                              if (window.confirm(`Delete department '${activeDept.name}'? Members will become unassigned.`)) {
-                                deleteDeptMut.mutate(activeDept.id);
-                              }
-                            }}
-                          >
-                            <Trash2 className="w-3.5 h-3.5" />
-                          </Button>
-                        )}
+                        <Button
+                          size="sm"
+                          variant="danger"
+                          title="Delete Department"
+                          onClick={() => {
+                            if (window.confirm(`Delete department '${activeDept.name}'? Members will become unassigned.`)) {
+                              deleteDeptMut.mutate(activeDept.id);
+                            }
+                          }}
+                        >
+                          <Trash2 className="w-3.5 h-3.5" /> Delete
+                        </Button>
                       </div>
                     )}
                   </div>

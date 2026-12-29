@@ -9,7 +9,7 @@ PlatformSetting) with a shared `build_company_hrms(db, cid)` builder consumed by
 from __future__ import annotations
 
 import uuid
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from typing import Optional
 
 from fastapi import APIRouter, Depends
@@ -74,6 +74,28 @@ def _announcements_key(cid: str) -> str:
 
 def _clock_key(cid: str) -> str:
     return f"hrms_clock:{cid}"
+
+
+def _projects_key(cid: str) -> str:
+    return f"hrms_projects:{cid}"
+
+
+def _certs_key(cid: str) -> str:
+    return f"hrms_certifications:{cid}"
+
+
+def _benefits_key(cid: str) -> str:
+    return f"hrms_benefits:{cid}"
+
+
+DEFAULT_BENEFITS = [
+    {"id": "ben_health", "name": "Group Health Insurance (Family Floater)", "category": "Health", "value": "₹10,00,000 cover", "status": "enrolled", "provider": "ICICI Lombard Corporate"},
+    {"id": "ben_life", "name": "Term Life & Accidental Cover", "category": "Protection", "value": "3× Annual CTC", "status": "enrolled", "provider": "HDFC Life Group"},
+    {"id": "ben_learn", "name": "Learning & Certification Stipend", "category": "Learning", "value": "₹50,000 / year", "status": "active", "provider": "Reimbursement (Mgr Approval)"},
+    {"id": "ben_well", "name": "Wellness & Gym Allowance", "category": "Wellness", "value": "₹2,000 / month", "status": "active", "provider": "Cult.fit / Reimbursement"},
+    {"id": "ben_wfh", "name": "Home Office Setup Grant", "category": "Workplace", "value": "₹25,000 one-time", "status": "eligible", "provider": "IT & HR Ops"},
+    {"id": "ben_nps", "name": "Corporate NPS Contribution", "category": "Retirement", "value": "Up to 10% Basic", "status": "eligible", "provider": "Protean CRA"},
+]
 
 
 def _require_company_id(auth: AuthContext) -> str:
@@ -282,10 +304,185 @@ def _build_employees(db: Session, company: Company) -> list[dict]:
             "bank_last4": meta.get("bank_last4") or f"{1000 + (idx * 37) % 8999}",
         })
 
-    name_by_id = {e["member_id"]: e["full_name"] for e in result}
+    # Auto-assign realistic default Reporting Manager hierarchy when unset
+    owner_emp = next((e for e in result if e["role_code"] == "employer_owner"), None)
+    admin_emp = next((e for e in result if e["role_code"] in ("employer_admin", "ta_director")), None) or owner_emp
+    hr_emp = next((e for e in result if e["role_code"] == "hr_manager"), None) or admin_emp
+    by_id = {e["member_id"]: e for e in result}
+
     for e in result:
-        e["reporting_manager_name"] = name_by_id.get(e["reporting_manager_id"]) if e["reporting_manager_id"] else None
+        if not e["reporting_manager_id"] or e["reporting_manager_id"] == e["member_id"]:
+            rc = e["role_code"]
+            if rc == "employer_owner":
+                e["reporting_manager_id"] = None
+            elif rc in ("employer_admin", "ta_director"):
+                e["reporting_manager_id"] = owner_emp["member_id"] if (owner_emp and owner_emp["member_id"] != e["member_id"]) else None
+            elif rc in ("hr_manager", "hiring_manager", "it_admin", "it_security"):
+                tgt = admin_emp if (admin_emp and admin_emp["member_id"] != e["member_id"]) else owner_emp
+                e["reporting_manager_id"] = tgt["member_id"] if (tgt and tgt["member_id"] != e["member_id"]) else None
+            else:
+                tgt = hr_emp if (hr_emp and hr_emp["member_id"] != e["member_id"]) else admin_emp
+                e["reporting_manager_id"] = tgt["member_id"] if (tgt and tgt["member_id"] != e["member_id"]) else None
+
+    for e in result:
+        mgr = by_id.get(e["reporting_manager_id"]) if e["reporting_manager_id"] else None
+        e["reporting_manager_name"] = mgr["full_name"] if mgr else None
+        e["reporting_manager_title"] = mgr["title"] if mgr else None
+        e["reporting_manager_email"] = mgr["email"] if mgr else None
+        e["direct_reports_count"] = sum(1 for x in result if x["reporting_manager_id"] == e["member_id"])
+        # Build full upward approval chain (guarded against cycles)
+        chain = []
+        seen = {e["member_id"]}
+        cur_mgr_id = e["reporting_manager_id"]
+        while cur_mgr_id and cur_mgr_id not in seen and cur_mgr_id in by_id:
+            seen.add(cur_mgr_id)
+            m_obj = by_id[cur_mgr_id]
+            chain.append({
+                "member_id": m_obj["member_id"],
+                "full_name": m_obj["full_name"],
+                "title": m_obj["title"],
+                "email": m_obj["email"],
+                "employee_code": m_obj["employee_code"],
+            })
+            cur_mgr_id = m_obj["reporting_manager_id"]
+        e["reporting_chain"] = chain
     return result
+
+
+def _dates_in_range(start_str: str, end_str: str) -> list[str]:
+    try:
+        d1 = date.fromisoformat(start_str[:10])
+        d2 = date.fromisoformat(end_str[:10])
+        if d2 < d1:
+            d1, d2 = d2, d1
+        span = min(60, (d2 - d1).days + 1)
+        return [(d1 + timedelta(days=i)).isoformat() for i in range(span)]
+    except Exception:
+        return [start_str[:10]]
+
+
+def _calc_leave_balances(employees: list[dict], leaves: list[dict], quotas: dict) -> dict[str, dict]:
+    """Compute remaining leave balance per employee — ONLY deducting `approved` leaves."""
+    balances: dict[str, dict] = {}
+    for e in employees:
+        mid = e["member_id"]
+        b: dict = {}
+        for ltype, qval in quotas.items():
+            approved_days = sum(
+                int(l.get("days", 1))
+                for l in leaves
+                if l.get("member_id") == mid and l.get("leave_type") == ltype and l.get("status") == "approved"
+            )
+            pending_days = sum(
+                int(l.get("days", 1))
+                for l in leaves
+                if l.get("member_id") == mid and l.get("leave_type") == ltype and l.get("status") in ("pending", "pending_manager")
+            )
+            b[ltype] = {
+                "quota": int(qval),
+                "used": approved_days,
+                "pending": pending_days,
+                "remaining": max(0, int(qval) - approved_days),
+            }
+        balances[mid] = b
+    return balances
+
+
+def _compute_timesheet_compliance(employees: list[dict], timesheets: list[dict], target_hours: float = 40.0) -> dict:
+    """Evaluate Friday EOD submission & Reporting Manager approval compliance for the current week."""
+    now = datetime.now()
+    today_d = date.today()
+    monday = today_d - timedelta(days=today_d.weekday())  # weekday(): Mon=0..Sun=6
+    friday = monday + timedelta(days=4)
+    sunday = monday + timedelta(days=6)
+    wk_start = monday.isoformat()
+    wk_end = sunday.isoformat()
+    fri_iso = friday.isoformat()
+    # Past Friday EOD if Sat/Sun OR Friday at/after 6:00 PM
+    past_friday_eod = today_d > friday or (today_d == friday and now.hour >= 18)
+
+    rows = []
+    for e in employees:
+        if not e.get("is_active", True):
+            continue
+        mid = e["member_id"]
+        week_logs = [
+            t for t in timesheets
+            if t.get("member_id") == mid and wk_start <= str(t.get("work_date", ""))[:10] <= wk_end
+        ]
+        hours_logged = round(sum(float(t.get("hours", 0)) for t in week_logs), 1)
+        hours_approved = round(sum(float(t.get("hours", 0)) for t in week_logs if t.get("status") == "approved"), 1)
+        pending_count = sum(1 for t in week_logs if t.get("status") != "approved")
+        is_sub_late = bool(past_friday_eod and hours_logged < target_hours)
+        is_appr_late = bool(past_friday_eod and pending_count > 0)
+
+        if hours_logged >= target_hours and pending_count == 0:
+            c_status = "compliant"
+        elif is_sub_late:
+            c_status = "late_missing"
+        elif is_appr_late:
+            c_status = "late_approval"
+        elif pending_count > 0:
+            c_status = "pending_approval"
+        else:
+            c_status = "due_friday"
+
+        rows.append({
+            "member_id": mid,
+            "employee_code": e["employee_code"],
+            "full_name": e["full_name"],
+            "email": e["email"],
+            "department_name": e["department_name"],
+            "reporting_manager_id": e.get("reporting_manager_id"),
+            "reporting_manager_name": e.get("reporting_manager_name") or "Company Owner",
+            "hours_logged": hours_logged,
+            "hours_approved": hours_approved,
+            "target_hours": target_hours,
+            "shortfall_hours": round(max(0.0, target_hours - hours_logged), 1),
+            "pending_approval_count": pending_count,
+            "is_submission_late": is_sub_late,
+            "is_approval_late": is_appr_late,
+            "is_late": is_sub_late or is_appr_late,
+            "status": c_status,
+        })
+
+    return {
+        "week_start": wk_start,
+        "week_end": wk_end,
+        "friday_deadline": fri_iso,
+        "past_friday_eod": past_friday_eod,
+        "target_hours": target_hours,
+        "employees": rows,
+        "late_submissions_count": sum(1 for r in rows if r["is_submission_late"]),
+        "late_approvals_count": sum(1 for r in rows if r["is_approval_late"]),
+        "late_total_count": sum(1 for r in rows if r["is_late"]),
+    }
+
+
+def _build_reporting_tree(employees: list[dict], leaves: list[dict]) -> list[dict]:
+    """Build structured org reporting nodes for visual Reporting Structure tab."""
+    pending_by_mgr: dict[str, int] = {}
+    for l in leaves:
+        if l.get("status") in ("pending", "pending_manager") and l.get("reporting_manager_id"):
+            mid = l["reporting_manager_id"]
+            pending_by_mgr[mid] = pending_by_mgr.get(mid, 0) + 1
+    nodes = []
+    for e in employees:
+        nodes.append({
+            "member_id": e["member_id"],
+            "user_id": e["user_id"],
+            "employee_code": e["employee_code"],
+            "full_name": e["full_name"],
+            "email": e["email"],
+            "title": e["title"],
+            "department_name": e["department_name"],
+            "role_code": e["role_code"],
+            "reporting_manager_id": e["reporting_manager_id"],
+            "reporting_manager_name": e["reporting_manager_name"],
+            "direct_reports_count": e["direct_reports_count"],
+            "pending_approvals_count": pending_by_mgr.get(e["member_id"], 0),
+        })
+    return nodes
 
 
 def build_company_hrms(db: Session, cid: str) -> dict:
@@ -547,14 +744,150 @@ def build_company_hrms(db: Session, cid: str) -> dict:
         ext_changed = True
 
     clock_state = _get_json(db, _clock_key(cid), {}) or {}
+
+    # Manager-Assigned Project Codes for Timesheets
+    projects = _get_json(db, _projects_key(cid), None)
+    if not isinstance(projects, list):
+        projects = []
+        prefix = (company.company_code or "HS")[:4].upper()
+        owner_m = next((e for e in employees if e["role_code"] == "employer_owner"), e0)
+        admin_m = next((e for e in employees if e["role_code"] in ("employer_admin", "ta_director")), owner_m)
+        it_ids = [e["member_id"] for e in employees if "it" in e["role_code"] or "it" in (e["department_name"] or "").lower()]
+        all_ids = [e["member_id"] for e in employees]
+        if owner_m:
+            projects.append({
+                "id": f"prj_{uuid.uuid4().hex[:8]}",
+                "code": f"{prefix}-GEN-100",
+                "name": "Internal Operations & Hiring Drive",
+                "client_or_dept": "All Departments",
+                "description": "General internal coordination, hiring syncs, and team rituals.",
+                "billable": False,
+                "status": "active",
+                "manager_member_id": owner_m["member_id"],
+                "manager_name": owner_m["full_name"],
+                "assigned_member_ids": all_ids,
+                "created_at": today_iso,
+            })
+        if admin_m:
+            projects.append({
+                "id": f"prj_{uuid.uuid4().hex[:8]}",
+                "code": f"{prefix}-CLD-201",
+                "name": "Azure DevOps & Cloud Platform",
+                "client_or_dept": "IT Team",
+                "description": "CI/CD pipelines, Kubernetes infrastructure, cloud security, and IAM.",
+                "billable": True,
+                "status": "active",
+                "manager_member_id": admin_m["member_id"],
+                "manager_name": admin_m["full_name"],
+                "assigned_member_ids": list(dict.fromkeys([admin_m["member_id"], *it_ids])) or all_ids,
+                "created_at": today_iso,
+            })
+        _set_json(db, _projects_key(cid), projects, "hrms", f"HRMS project codes for {cid}")
+        ext_changed = True
+
     if ext_changed:
+        db.commit()
+
+    emp_name_map = {e["member_id"]: e["full_name"] for e in employees}
+    # Attach live hours & assigned employee names per project code
+    hours_by_code: dict[str, float] = {}
+    for ts in timesheets:
+        code = (ts.get("project_code") or "").upper()
+        if code:
+            hours_by_code[code] = round(hours_by_code.get(code, 0.0) + float(ts.get("hours", 0)), 1)
+    for pr in projects:
+        pr["assigned_names"] = [emp_name_map.get(mid, "Member") for mid in pr.get("assigned_member_ids", []) if mid in emp_name_map]
+        pr["total_hours_logged"] = hours_by_code.get((pr.get("code") or "").upper(), 0.0)
+
+    # Normalize OKRs with Reporting Manager approval metadata
+    emp_by_id_map = {e["member_id"]: e for e in employees}
+    for o in okrs:
+        ref_e = emp_by_id_map.get(o.get("member_id"))
+        if ref_e and not o.get("reporting_manager_id"):
+            o["reporting_manager_id"] = ref_e.get("reporting_manager_id")
+            o["reporting_manager_name"] = ref_e.get("reporting_manager_name") or "Company Owner"
+        if not o.get("approval_status"):
+            o["approval_status"] = "approved"
+
+    # Workday-style Certifications & Training (requires Reporting Manager approval)
+    certifications = _get_json(db, _certs_key(cid), None)
+    if not isinstance(certifications, list):
+        certifications = []
+        target_emp = next((e for e in employees if "vikranth" in (e["full_name"] or "").lower()), e0)
+        if target_emp:
+            certifications.append({
+                "id": f"crt_{uuid.uuid4().hex[:8]}",
+                "member_id": target_emp["member_id"],
+                "full_name": target_emp["full_name"],
+                "employee_code": target_emp["employee_code"],
+                "department_name": target_emp["department_name"],
+                "title": "Microsoft Certified: Azure DevOps Engineer Expert (AZ-400)",
+                "type": "certification",
+                "issuer": "Microsoft",
+                "credential_id": "AZ400-2026-8841",
+                "completed_date": today_iso,
+                "expiry_date": "2028-12-26",
+                "cost_inr": 14500,
+                "approval_status": "approved",
+                "reporting_manager_id": target_emp.get("reporting_manager_id"),
+                "reporting_manager_name": target_emp.get("reporting_manager_name") or "Company Owner",
+                "decided_by": target_emp.get("reporting_manager_name") or "HR Admin",
+                "comment": "Approved for annual certification stipend.",
+            })
+        if e1 and e1["member_id"] != (target_emp["member_id"] if target_emp else None):
+            certifications.append({
+                "id": f"crt_{uuid.uuid4().hex[:8]}",
+                "member_id": e1["member_id"],
+                "full_name": e1["full_name"],
+                "employee_code": e1["employee_code"],
+                "department_name": e1["department_name"],
+                "title": "Certified Technical Recruiter & Sourcing Lead",
+                "type": "training",
+                "issuer": "SHRM Learning",
+                "credential_id": "SHRM-TR-442",
+                "completed_date": today_iso,
+                "expiry_date": "2027-12-26",
+                "cost_inr": 8500,
+                "approval_status": "pending_manager",
+                "reporting_manager_id": e1.get("reporting_manager_id"),
+                "reporting_manager_name": e1.get("reporting_manager_name") or "Company Owner",
+                "decided_by": None,
+                "comment": "",
+            })
+        _set_json(db, _certs_key(cid), certifications, "hrms", f"HRMS certifications for {cid}")
+        db.commit()
+
+    benefits = _get_json(db, _benefits_key(cid), None)
+    if not isinstance(benefits, list):
+        benefits = list(DEFAULT_BENEFITS)
+        _set_json(db, _benefits_key(cid), benefits, "hrms", f"HRMS benefits for {cid}")
         db.commit()
 
     today_att = [a for a in attendance_rows if a.get("work_date") == today_iso]
     present_today = sum(1 for a in today_att if a.get("status") in ("present", "wfh", "half_day"))
     wfh_today = sum(1 for a in today_att if a.get("status") == "wfh")
     on_leave_today = sum(1 for a in today_att if a.get("status") == "on_leave")
-    pending_leaves = sum(1 for l in leaves if l.get("status") == "pending")
+    emp_by_id = {e["member_id"]: e for e in employees}
+    # Normalize every leave row with reporting manager info & approval stage
+    for l in leaves:
+        emp_ref = emp_by_id.get(l.get("member_id"))
+        if emp_ref and not l.get("reporting_manager_id"):
+            l["reporting_manager_id"] = emp_ref.get("reporting_manager_id")
+            l["reporting_manager_name"] = emp_ref.get("reporting_manager_name") or "Company Owner"
+            l["reporting_manager_email"] = emp_ref.get("reporting_manager_email")
+        if l.get("status") == "pending":
+            l["status"] = "pending_manager"
+        if "applied_to_attendance" not in l:
+            l["applied_to_attendance"] = l.get("status") == "approved"
+        if "balance_deducted" not in l:
+            l["balance_deducted"] = l.get("status") == "approved"
+
+    leave_quotas = {"casual": 12, "sick": 10, "earned": 18, "comp_off": 4}
+    leave_balances = _calc_leave_balances(employees, leaves, leave_quotas)
+    reporting_tree = _build_reporting_tree(employees, leaves)
+    ts_compliance = _compute_timesheet_compliance(employees, timesheets, target_hours=40.0)
+
+    pending_leaves = sum(1 for l in leaves if l.get("status") in ("pending", "pending_manager"))
     pending_expenses = sum(1 for x in expenses if x.get("status") == "pending")
     open_tickets = sum(1 for t in tickets if t.get("status") in ("open", "in_progress"))
     latest_run = payroll_runs[0] if payroll_runs else None
@@ -565,7 +898,13 @@ def build_company_hrms(db: Session, cid: str) -> dict:
         "company_code": company.company_code,
         "today": today_iso,
         "current_month": curr_month,
-        "leave_quotas": {"casual": 12, "sick": 10, "earned": 18, "comp_off": 4},
+        "leave_quotas": leave_quotas,
+        "leave_balances": leave_balances,
+        "reporting_tree": reporting_tree,
+        "timesheet_compliance": ts_compliance,
+        "projects": projects,
+        "certifications": certifications,
+        "benefits": benefits,
         "summary": {
             "total_employees": len(employees),
             "active_employees": sum(1 for e in employees if e["is_active"]),
@@ -573,6 +912,11 @@ def build_company_hrms(db: Session, cid: str) -> dict:
             "wfh_today": wfh_today,
             "on_leave_today": on_leave_today,
             "pending_leaves": pending_leaves,
+            "pending_okrs": sum(1 for o in okrs if o.get("approval_status") == "pending_manager"),
+            "pending_certs": sum(1 for c in certifications if c.get("approval_status") == "pending_manager"),
+            "late_timesheets_count": ts_compliance["late_total_count"],
+            "late_submissions_count": ts_compliance["late_submissions_count"],
+            "late_approvals_count": ts_compliance["late_approvals_count"],
             "total_monthly_payroll": latest_run["total_net"] if latest_run else sum(round(e["base_salary_annual"] / 12) for e in employees),
             "total_annual_ctc": sum(e["base_salary_annual"] for e in employees),
             "latest_payroll_month": latest_run["month"] if latest_run else curr_month,
@@ -584,8 +928,10 @@ def build_company_hrms(db: Session, cid: str) -> dict:
             "total_assets": len(assets),
             "assigned_assets": sum(1 for a in assets if a.get("status") == "assigned"),
             "total_okrs": len(okrs),
+            "total_certs": len(certifications),
             "avg_okr_progress": round(sum(int(o.get("progress", 0)) for o in okrs) / len(okrs)) if okrs else 0,
             "timesheet_hours": round(sum(float(t.get("hours", 0)) for t in timesheets), 1),
+            "active_projects": sum(1 for p in projects if p.get("status") == "active"),
             "open_tickets": open_tickets,
         },
         "employees": employees,
@@ -619,14 +965,76 @@ def get_hrms_overview(
         r in ("employer_owner", "employer_admin", "ta_director", "hr_manager", "master_super_admin", "platform_admin")
         for r in auth.roles
     )
+    uid = auth.user.id
+    all_emps = data.get("employees", [])
+    own_emp = next((e for e in all_emps if e.get("user_id") == uid), None)
+    own_member_id = own_emp["member_id"] if own_emp else None
+    all_leaves = data.get("leaves", [])
+    team_pending_leaves = [
+        l for l in all_leaves
+        if l.get("status") in ("pending", "pending_manager")
+        and l.get("reporting_manager_id") == own_member_id
+        and l.get("member_id") != own_member_id
+    ]
+    all_projects = data.get("projects", [])
+    my_projects = [
+        p for p in all_projects
+        if p.get("status") == "active" and own_member_id and own_member_id in (p.get("assigned_member_ids") or [])
+    ]
+    managed_projects = [
+        p for p in all_projects
+        if is_admin_hr or (own_member_id and p.get("manager_member_id") == own_member_id)
+    ]
+    all_okrs = data.get("okrs", [])
+    all_certs = data.get("certifications", [])
+    team_pending_okrs = [
+        o for o in all_okrs
+        if o.get("approval_status") == "pending_manager"
+        and own_member_id and o.get("reporting_manager_id") == own_member_id
+        and o.get("member_id") != own_member_id
+    ]
+    team_pending_certs = [
+        c for c in all_certs
+        if c.get("approval_status") == "pending_manager"
+        and own_member_id and c.get("reporting_manager_id") == own_member_id
+        and c.get("member_id") != own_member_id
+    ]
+    data["current_member_id"] = own_member_id
+    data["team_pending_leaves"] = team_pending_leaves
+    data["team_pending_okrs"] = team_pending_okrs
+    data["team_pending_certs"] = team_pending_certs
+    all_ts = data.get("timesheets", [])
+    team_pending_timesheets = [
+        t for t in all_ts
+        if t.get("status") != "approved"
+        and own_member_id and (is_admin_hr or t.get("manager_member_id") == own_member_id)
+        and t.get("member_id") != own_member_id
+    ]
+    comp_rows = (data.get("timesheet_compliance") or {}).get("employees", [])
+    my_ts_compliance = next((r for r in comp_rows if r["member_id"] == own_member_id), None)
+    team_late_timesheets = [
+        r for r in comp_rows
+        if r.get("is_late") and (is_admin_hr or (own_member_id and r.get("reporting_manager_id") == own_member_id))
+    ]
+    data["team_pending_timesheets"] = team_pending_timesheets
+    data["my_timesheet_compliance"] = my_ts_compliance
+    data["team_late_timesheets"] = team_late_timesheets
+    data["workday_inbox_count"] = len(team_pending_leaves) + len(team_pending_okrs) + len(team_pending_certs) + len(team_pending_timesheets)
+    data["my_leave_balances"] = (data.get("leave_balances") or {}).get(own_member_id, {}) if own_member_id else {}
+    data["my_projects"] = my_projects
+    data["managed_projects"] = managed_projects
+    data["direct_reports"] = [
+        {"member_id": e["member_id"], "full_name": e["full_name"], "title": e["title"], "employee_code": e["employee_code"]}
+        for e in all_emps
+        if own_member_id and e.get("reporting_manager_id") == own_member_id
+    ]
+
     if not is_admin_hr:
         # Defense-in-depth: regular employees only receive their own salary & payslip records
-        uid = auth.user.id
-        own_emp = next((e for e in data.get("employees", []) if e.get("user_id") == uid), None)
-        own_member_id = own_emp["member_id"] if own_emp else None
         data["is_self_service"] = True
-        data["current_member_id"] = own_member_id
         data["employees"] = [own_emp] if own_emp else []
+        # Employees see ONLY their own leave requests in `leaves`; direct reports' pending requests live in `team_pending_leaves`
+        data["leaves"] = [l for l in all_leaves if l.get("member_id") == own_member_id]
         data["payroll_runs"] = [
             {
                 **r,
@@ -643,6 +1051,7 @@ def get_hrms_overview(
                 **data.get("summary", {}),
                 "total_annual_ctc": own_emp["base_salary_annual"],
                 "total_monthly_payroll": data["payroll_runs"][0]["total_net"] if data["payroll_runs"] else round(own_emp["base_salary_annual"] / 12),
+                "pending_leaves": sum(1 for l in data["leaves"] if l.get("status") in ("pending", "pending_manager")),
             }
     else:
         data["is_self_service"] = False
@@ -757,6 +1166,11 @@ def create_leave_request(
         raise AppError("Employee not found", 404, "NOT_FOUND")
     leaves = list(_get_json(db, _leaves_key(cid), []) or [])
     days = _days_between(payload.start_date, payload.end_date)
+    mgr_id = emp.get("reporting_manager_id")
+    mgr_name = emp.get("reporting_manager_name") or "Company Owner / HR Admin"
+    mgr_email = emp.get("reporting_manager_email")
+
+    # Leave stays in `pending_manager` — NOT applied to attendance and NOT deducted from balance until approved!
     leaves.insert(0, {
         "id": f"lv_{uuid.uuid4().hex[:10]}",
         "member_id": emp["member_id"],
@@ -768,38 +1182,120 @@ def create_leave_request(
         "end_date": payload.end_date,
         "days": days,
         "reason": payload.reason.strip(),
-        "status": "pending",
+        "status": "pending_manager",
+        "approval_stage": "awaiting_reporting_manager",
+        "reporting_manager_id": mgr_id,
+        "reporting_manager_name": mgr_name,
+        "reporting_manager_email": mgr_email,
+        "applied_to_attendance": False,
+        "balance_deducted": False,
         "created_at": datetime.now(timezone.utc).isoformat(),
+        "decided_at": None,
         "decided_by": None,
         "comment": "",
     })
     _set_json(db, _leaves_key(cid), leaves, "hrms", f"HRMS leave requests for {cid}")
-    log_audit(db, "hrms.leave.requested", "company_member", emp["member_id"], auth=auth, company_id=cid, new_value={"leave_type": payload.leave_type, "days": days})
+    log_audit(
+        db, "hrms.leave.submitted_for_approval", "company_member", emp["member_id"],
+        auth=auth, company_id=cid,
+        new_value={"leave_type": payload.leave_type, "days": days, "reporting_manager": mgr_name},
+    )
     db.commit()
-    return ok(build_company_hrms(db, cid), f"Leave request submitted for {emp['full_name']}.")
+    return ok(
+        build_company_hrms(db, cid),
+        f"Leave request submitted to Reporting Manager ({mgr_name}). It will apply only after approval.",
+    )
 
 
 @hrms_router.post("/leaves/{leave_id}/decision")
 def decide_leave_request(
     leave_id: str,
     payload: LeaveDecisionIn,
-    auth: AuthContext = Depends(require_permission("company:team_manage")),
+    auth: AuthContext = Depends(get_current_auth),
     db: Session = Depends(get_db),
 ):
     cid = _require_company_id(auth)
     if payload.status not in ("approved", "rejected"):
         raise AppError("Decision must be 'approved' or 'rejected'.", 400, "INVALID_DECISION")
+
+    company = db.query(Company).filter_by(id=cid).first()
+    emps = _build_employees(db, company) if company else []
+    caller_emp = next((e for e in emps if e["user_id"] == auth.user.id), None)
+    caller_member_id = caller_emp["member_id"] if caller_emp else None
+
     leaves = list(_get_json(db, _leaves_key(cid), []) or [])
     lv = next((x for x in leaves if x["id"] == leave_id), None)
     if not lv:
         raise AppError("Leave request not found", 404, "NOT_FOUND")
+
+    # Never allow an employee to self-approve their own leave!
+    if caller_member_id and lv.get("member_id") == caller_member_id:
+        raise AppError(
+            "You cannot approve or reject your own leave request. It must be approved by your Reporting Manager.",
+            403,
+            "SELF_APPROVAL_FORBIDDEN",
+        )
+
+    is_hr_admin = any(
+        r in ("employer_owner", "employer_admin", "ta_director", "hr_manager", "master_super_admin", "platform_admin")
+        for r in auth.roles
+    )
+    is_assigned_mgr = bool(caller_member_id and lv.get("reporting_manager_id") == caller_member_id)
+    if not is_assigned_mgr and not is_hr_admin:
+        raise AppError(
+            f"Only the Reporting Manager ({lv.get('reporting_manager_name') or 'Assigned Manager'}) or HR Admin can approve/reject this leave.",
+            403,
+            "NOT_REPORTING_MANAGER",
+        )
+
     lv["status"] = payload.status
     lv["decided_by"] = auth.user.full_name
+    lv["decided_at"] = datetime.now(timezone.utc).isoformat()
     lv["comment"] = (payload.comment or "").strip()
+
+    applied_dates: list[str] = []
+    if payload.status == "approved":
+        # ONLY apply leave to Attendance & deduct Leave Balance AFTER Reporting Manager approves!
+        lv["approval_stage"] = "applied"
+        lv["applied_to_attendance"] = True
+        lv["balance_deducted"] = True
+        rows = list(_get_json(db, _attendance_key(cid), []) or [])
+        for day_iso in _dates_in_range(lv["start_date"], lv["end_date"]):
+            applied_dates.append(day_iso)
+            existing = next((r for r in rows if r.get("member_id") == lv["member_id"] and r.get("work_date") == day_iso), None)
+            note = f"Approved {lv['leave_type']} leave by {auth.user.full_name}"
+            if existing:
+                existing["status"] = "on_leave"
+                existing["note"] = note
+            else:
+                rows.append({
+                    "id": f"att_{uuid.uuid4().hex[:10]}",
+                    "member_id": lv["member_id"],
+                    "full_name": lv["full_name"],
+                    "employee_code": lv.get("employee_code", ""),
+                    "department_name": lv.get("department_name", ""),
+                    "work_date": day_iso,
+                    "status": "on_leave",
+                    "check_in": "—",
+                    "check_out": "—",
+                    "note": note,
+                })
+        _set_json(db, _attendance_key(cid), rows, "hrms", f"HRMS attendance logs for {cid}")
+    else:
+        lv["approval_stage"] = "rejected"
+        lv["applied_to_attendance"] = False
+        lv["balance_deducted"] = False
+
     _set_json(db, _leaves_key(cid), leaves, "hrms", f"HRMS leave requests for {cid}")
-    log_audit(db, f"hrms.leave.{payload.status}", "leave", leave_id, auth=auth, company_id=cid, new_value={"employee": lv["full_name"]})
+    log_audit(
+        db, f"hrms.leave.{payload.status}", "leave", leave_id,
+        auth=auth, company_id=cid,
+        new_value={"employee": lv["full_name"], "applied_dates": applied_dates, "by_reporting_manager": is_assigned_mgr},
+    )
     db.commit()
-    return ok(build_company_hrms(db, cid), f"Leave request {payload.status}.")
+    if payload.status == "approved":
+        return ok(build_company_hrms(db, cid), f"Leave approved by {auth.user.full_name} & applied to attendance ({len(applied_dates)} day(s)).")
+    return ok(build_company_hrms(db, cid), f"Leave request rejected by {auth.user.full_name}. Leave balance untouched.")
 
 
 @hrms_router.post("/payroll/run", status_code=201)
@@ -1092,6 +1588,11 @@ class OkrUpdateIn(BaseModel):
     status: Optional[str] = None
 
 
+class ApprovalDecisionIn(BaseModel):
+    status: str  # approved | rejected | revision_requested
+    comment: Optional[str] = ""
+
+
 @hrms_router.post("/okrs", status_code=201)
 def create_okr(payload: OkrCreateIn, auth: AuthContext = Depends(require_permission("company:view")), db: Session = Depends(get_db)):
     cid = _require_company_id(auth)
@@ -1100,7 +1601,8 @@ def create_okr(payload: OkrCreateIn, auth: AuthContext = Depends(require_permiss
     if not emp:
         raise AppError("Employee not found", 404, "NOT_FOUND")
     items = list(_get_json(db, _okrs_key(cid), []) or [])
-    st = "completed" if payload.progress >= 100 else ("on_track" if payload.progress >= 50 else "at_risk")
+    mgr_name = emp.get("reporting_manager_name") or "Company Owner / HR Admin"
+    # Goals & OKRs require Reporting Manager approval before becoming active!
     items.insert(0, {
         "id": f"okr_{uuid.uuid4().hex[:8]}",
         "member_id": emp["member_id"],
@@ -1111,11 +1613,123 @@ def create_okr(payload: OkrCreateIn, auth: AuthContext = Depends(require_permiss
         "key_result": (payload.key_result or "").strip(),
         "progress": payload.progress,
         "rating": payload.rating,
-        "status": st,
+        "status": "pending_approval",
+        "approval_status": "pending_manager",
+        "reporting_manager_id": emp.get("reporting_manager_id"),
+        "reporting_manager_name": mgr_name,
+        "decided_by": None,
+        "comment": "",
     })
     _set_json(db, _okrs_key(cid), items, "hrms", f"HRMS OKRs for {cid}")
+    log_audit(db, "hrms.okr.submitted", "company_member", emp["member_id"], auth=auth, company_id=cid, new_value={"objective": payload.objective.strip(), "manager": mgr_name})
     db.commit()
-    return ok(build_company_hrms(db, cid), "OKR / Goal added.")
+    return ok(build_company_hrms(db, cid), f"Goal / OKR sent to Reporting Manager ({mgr_name}) for approval.")
+
+
+@hrms_router.post("/okrs/{okr_id}/decision")
+def decide_okr(okr_id: str, payload: ApprovalDecisionIn, auth: AuthContext = Depends(get_current_auth), db: Session = Depends(get_db)):
+    cid = _require_company_id(auth)
+    if payload.status not in ("approved", "rejected", "revision_requested"):
+        raise AppError("Invalid decision status.", 400, "INVALID_DECISION")
+    company = db.query(Company).filter_by(id=cid).first()
+    emps = _build_employees(db, company)
+    caller_emp = next((e for e in emps if e["user_id"] == auth.user.id), None)
+    items = list(_get_json(db, _okrs_key(cid), []) or [])
+    target = next((x for x in items if x["id"] == okr_id), None)
+    if not target:
+        raise AppError("OKR not found", 404, "NOT_FOUND")
+    if caller_emp and target.get("member_id") == caller_emp["member_id"]:
+        raise AppError("You cannot approve your own Goal / OKR. It must be approved by your Reporting Manager.", 403, "SELF_APPROVAL_FORBIDDEN")
+    is_admin_hr = any(r in ("employer_owner", "employer_admin", "ta_director", "hr_manager", "master_super_admin", "platform_admin") for r in auth.roles)
+    is_mgr = bool(caller_emp and target.get("reporting_manager_id") == caller_emp["member_id"])
+    if not is_admin_hr and not is_mgr:
+        raise AppError(f"Only the Reporting Manager ({target.get('reporting_manager_name') or 'Manager'}) or HR Admin can approve this Goal / OKR.", 403, "NOT_REPORTING_MANAGER")
+    target["approval_status"] = payload.status
+    target["decided_by"] = auth.user.full_name
+    target["comment"] = (payload.comment or "").strip()
+    if payload.status == "approved":
+        p = int(target.get("progress", 0))
+        target["status"] = "completed" if p >= 100 else ("on_track" if p >= 50 else "at_risk")
+    elif payload.status == "rejected":
+        target["status"] = "rejected"
+    else:
+        target["status"] = "revision_requested"
+    _set_json(db, _okrs_key(cid), items, "hrms", f"HRMS OKRs for {cid}")
+    log_audit(db, f"hrms.okr.{payload.status}", "okr", okr_id, auth=auth, company_id=cid, new_value={"objective": target.get("objective")})
+    db.commit()
+    return ok(build_company_hrms(db, cid), f"Goal / OKR {payload.status.replace('_', ' ')} by {auth.user.full_name}.")
+
+
+class CertCreateIn(BaseModel):
+    member_id: str
+    title: str = Field(..., min_length=2, max_length=180)
+    type: str = "certification"  # certification | training | workshop | degree
+    issuer: str = Field(..., min_length=2, max_length=120)
+    credential_id: Optional[str] = ""
+    completed_date: Optional[str] = None
+    expiry_date: Optional[str] = None
+    cost_inr: int = Field(0, ge=0)
+
+
+@hrms_router.post("/certifications", status_code=201)
+def create_certification(payload: CertCreateIn, auth: AuthContext = Depends(require_permission("company:view")), db: Session = Depends(get_db)):
+    cid = _require_company_id(auth)
+    company = db.query(Company).filter_by(id=cid).first()
+    emp = next((e for e in _build_employees(db, company) if e["member_id"] == payload.member_id), None)
+    if not emp:
+        raise AppError("Employee not found", 404, "NOT_FOUND")
+    items = list(_get_json(db, _certs_key(cid), []) or [])
+    mgr_name = emp.get("reporting_manager_name") or "Company Owner / HR Admin"
+    items.insert(0, {
+        "id": f"crt_{uuid.uuid4().hex[:8]}",
+        "member_id": emp["member_id"],
+        "full_name": emp["full_name"],
+        "employee_code": emp["employee_code"],
+        "department_name": emp["department_name"],
+        "title": payload.title.strip(),
+        "type": payload.type,
+        "issuer": payload.issuer.strip(),
+        "credential_id": (payload.credential_id or "").strip(),
+        "completed_date": payload.completed_date or date.today().isoformat(),
+        "expiry_date": payload.expiry_date or "",
+        "cost_inr": int(payload.cost_inr),
+        "approval_status": "pending_manager",
+        "reporting_manager_id": emp.get("reporting_manager_id"),
+        "reporting_manager_name": mgr_name,
+        "decided_by": None,
+        "comment": "",
+    })
+    _set_json(db, _certs_key(cid), items, "hrms", f"HRMS certifications for {cid}")
+    log_audit(db, "hrms.cert.submitted", "company_member", emp["member_id"], auth=auth, company_id=cid, new_value={"title": payload.title.strip(), "manager": mgr_name})
+    db.commit()
+    return ok(build_company_hrms(db, cid), f"Certification submitted to Reporting Manager ({mgr_name}) for approval.")
+
+
+@hrms_router.post("/certifications/{cert_id}/decision")
+def decide_certification(cert_id: str, payload: ApprovalDecisionIn, auth: AuthContext = Depends(get_current_auth), db: Session = Depends(get_db)):
+    cid = _require_company_id(auth)
+    if payload.status not in ("approved", "rejected"):
+        raise AppError("Decision must be 'approved' or 'rejected'.", 400, "INVALID_DECISION")
+    company = db.query(Company).filter_by(id=cid).first()
+    emps = _build_employees(db, company)
+    caller_emp = next((e for e in emps if e["user_id"] == auth.user.id), None)
+    items = list(_get_json(db, _certs_key(cid), []) or [])
+    target = next((x for x in items if x["id"] == cert_id), None)
+    if not target:
+        raise AppError("Certification not found", 404, "NOT_FOUND")
+    if caller_emp and target.get("member_id") == caller_emp["member_id"]:
+        raise AppError("You cannot approve your own certification.", 403, "SELF_APPROVAL_FORBIDDEN")
+    is_admin_hr = any(r in ("employer_owner", "employer_admin", "ta_director", "hr_manager", "master_super_admin", "platform_admin") for r in auth.roles)
+    is_mgr = bool(caller_emp and target.get("reporting_manager_id") == caller_emp["member_id"])
+    if not is_admin_hr and not is_mgr:
+        raise AppError(f"Only the Reporting Manager ({target.get('reporting_manager_name') or 'Manager'}) or HR Admin can approve this certification.", 403, "NOT_REPORTING_MANAGER")
+    target["approval_status"] = payload.status
+    target["decided_by"] = auth.user.full_name
+    target["comment"] = (payload.comment or "").strip()
+    _set_json(db, _certs_key(cid), items, "hrms", f"HRMS certifications for {cid}")
+    log_audit(db, f"hrms.cert.{payload.status}", "certification", cert_id, auth=auth, company_id=cid, new_value={"title": target.get("title")})
+    db.commit()
+    return ok(build_company_hrms(db, cid), f"Certification {payload.status} by {auth.user.full_name}.")
 
 
 @hrms_router.put("/okrs/{okr_id}")
@@ -1134,50 +1748,215 @@ def update_okr(okr_id: str, payload: OkrUpdateIn, auth: AuthContext = Depends(re
     return ok(build_company_hrms(db, cid), "OKR progress updated.")
 
 
+class ProjectCodeCreateIn(BaseModel):
+    code: str = Field(..., min_length=2, max_length=32)
+    name: str = Field(..., min_length=2, max_length=140)
+    client_or_dept: str = Field("Internal", max_length=80)
+    description: Optional[str] = Field("", max_length=300)
+    billable: bool = True
+    assigned_member_ids: list[str] = Field(default_factory=list)
+
+
+class ProjectAssignIn(BaseModel):
+    assigned_member_ids: list[str] = Field(default_factory=list)
+
+
+@hrms_router.post("/projects", status_code=201)
+def create_project_code(
+    payload: ProjectCodeCreateIn,
+    auth: AuthContext = Depends(get_current_auth),
+    db: Session = Depends(get_db),
+):
+    """Reporting Manager or HR/Admin creates & assigns a Project Code for timesheet logging."""
+    cid = _require_company_id(auth)
+    company = db.query(Company).filter_by(id=cid).first()
+    emps = _build_employees(db, company)
+    caller_emp = next((e for e in emps if e["user_id"] == auth.user.id), None)
+    is_admin_hr = any(
+        r in ("employer_owner", "employer_admin", "ta_director", "hr_manager", "master_super_admin", "platform_admin")
+        for r in auth.roles
+    )
+    is_manager = bool(caller_emp and caller_emp.get("direct_reports_count", 0) > 0)
+    if not is_admin_hr and not is_manager:
+        raise AppError(
+            "Only a Reporting Manager or HR/Company Admin can create and issue Project Codes.",
+            403,
+            "MANAGER_ONLY",
+        )
+
+    code = payload.code.strip().upper().replace(" ", "-")
+    projects = list(_get_json(db, _projects_key(cid), []) or [])
+    if any((p.get("code") or "").upper() == code for p in projects):
+        raise AppError(f"Project code '{code}' already exists.", 409, "PROJECT_CODE_EXISTS")
+
+    valid_ids = {e["member_id"] for e in emps}
+    assigned = [mid for mid in payload.assigned_member_ids if mid in valid_ids]
+    if not assigned and caller_emp:
+        # Default to the manager's direct reports if none explicitly checked
+        direct_ids = [e["member_id"] for e in emps if e.get("reporting_manager_id") == caller_emp["member_id"]]
+        assigned = direct_ids or [caller_emp["member_id"]]
+
+    projects.insert(0, {
+        "id": f"prj_{uuid.uuid4().hex[:8]}",
+        "code": code,
+        "name": payload.name.strip(),
+        "client_or_dept": payload.client_or_dept.strip() or "Internal",
+        "description": (payload.description or "").strip(),
+        "billable": bool(payload.billable),
+        "status": "active",
+        "manager_member_id": caller_emp["member_id"] if caller_emp else None,
+        "manager_name": caller_emp["full_name"] if caller_emp else auth.user.full_name,
+        "assigned_member_ids": list(dict.fromkeys(assigned)),
+        "created_at": date.today().isoformat(),
+    })
+    _set_json(db, _projects_key(cid), projects, "hrms", f"HRMS project codes for {cid}")
+    log_audit(db, "hrms.project_code.created", "project_code", code, auth=auth, company_id=cid, new_value={"code": code, "name": payload.name, "assigned_count": len(assigned)})
+    db.commit()
+    return ok(build_company_hrms(db, cid), f"Project code '{code}' created and assigned to {len(assigned)} employee(s).")
+
+
+@hrms_router.post("/projects/{project_id}/assign")
+def assign_project_code(
+    project_id: str,
+    payload: ProjectAssignIn,
+    auth: AuthContext = Depends(get_current_auth),
+    db: Session = Depends(get_db),
+):
+    cid = _require_company_id(auth)
+    company = db.query(Company).filter_by(id=cid).first()
+    emps = _build_employees(db, company)
+    caller_emp = next((e for e in emps if e["user_id"] == auth.user.id), None)
+    is_admin_hr = any(
+        r in ("employer_owner", "employer_admin", "ta_director", "hr_manager", "master_super_admin", "platform_admin")
+        for r in auth.roles
+    )
+    projects = list(_get_json(db, _projects_key(cid), []) or [])
+    pr = next((x for x in projects if x["id"] == project_id), None)
+    if not pr:
+        raise AppError("Project code not found", 404, "NOT_FOUND")
+    if not is_admin_hr and (not caller_emp or pr.get("manager_member_id") != caller_emp["member_id"]):
+        raise AppError("Only the issuing Reporting Manager or HR Admin can update assignments.", 403, "FORBIDDEN")
+    valid_ids = {e["member_id"] for e in emps}
+    pr["assigned_member_ids"] = list(dict.fromkeys([mid for mid in payload.assigned_member_ids if mid in valid_ids]))
+    _set_json(db, _projects_key(cid), projects, "hrms", f"HRMS project codes for {cid}")
+    db.commit()
+    return ok(build_company_hrms(db, cid), f"Updated assignments for {pr['code']}.")
+
+
+@hrms_router.delete("/projects/{project_id}")
+def delete_project_code(
+    project_id: str,
+    auth: AuthContext = Depends(get_current_auth),
+    db: Session = Depends(get_db),
+):
+    cid = _require_company_id(auth)
+    company = db.query(Company).filter_by(id=cid).first()
+    emps = _build_employees(db, company)
+    caller_emp = next((e for e in emps if e["user_id"] == auth.user.id), None)
+    is_admin_hr = any(
+        r in ("employer_owner", "employer_admin", "ta_director", "hr_manager", "master_super_admin", "platform_admin")
+        for r in auth.roles
+    )
+    projects = list(_get_json(db, _projects_key(cid), []) or [])
+    pr = next((x for x in projects if x["id"] == project_id), None)
+    if not pr:
+        raise AppError("Project code not found", 404, "NOT_FOUND")
+    if not is_admin_hr and (not caller_emp or pr.get("manager_member_id") != caller_emp["member_id"]):
+        raise AppError("Only the issuing Reporting Manager or HR Admin can remove this project code.", 403, "FORBIDDEN")
+    projects = [x for x in projects if x["id"] != project_id]
+    _set_json(db, _projects_key(cid), projects, "hrms", f"HRMS project codes for {cid}")
+    db.commit()
+    return ok(build_company_hrms(db, cid), f"Project code '{pr['code']}' removed.")
+
+
 class TimesheetCreateIn(BaseModel):
     member_id: str
-    project: str = Field(..., min_length=2, max_length=140)
+    project_code: str = Field(..., min_length=2, max_length=32)
+    project: Optional[str] = Field(None, max_length=140)
     task: str = Field(..., min_length=2, max_length=200)
     work_date: str
     hours: float = Field(..., gt=0, le=24)
-    billable: bool = True
+    billable: Optional[bool] = None
 
 
 @hrms_router.post("/timesheets", status_code=201)
 def create_timesheet(payload: TimesheetCreateIn, auth: AuthContext = Depends(require_permission("company:view")), db: Session = Depends(get_db)):
     cid = _require_company_id(auth)
     company = db.query(Company).filter_by(id=cid).first()
-    emp = next((e for e in _build_employees(db, company) if e["member_id"] == payload.member_id), None)
+    emps = _build_employees(db, company)
+    emp = next((e for e in emps if e["member_id"] == payload.member_id), None)
     if not emp:
         raise AppError("Employee not found", 404, "NOT_FOUND")
+
+    code = payload.project_code.strip().upper()
+    projects = list(_get_json(db, _projects_key(cid), []) or [])
+    pr = next((p for p in projects if (p.get("code") or "").upper() == code), None)
+    if not pr:
+        raise AppError(
+            f"Project code '{code}' not found. Ask your Reporting Manager ({emp.get('reporting_manager_name') or 'Manager'}) to issue a valid project code.",
+            404,
+            "PROJECT_CODE_NOT_FOUND",
+        )
+    if pr.get("status") != "active":
+        raise AppError(f"Project code '{code}' is closed and cannot accept new hours.", 400, "PROJECT_CLOSED")
+
+    is_admin_hr = any(
+        r in ("employer_owner", "employer_admin", "ta_director", "hr_manager", "master_super_admin", "platform_admin")
+        for r in auth.roles
+    )
+    if not is_admin_hr and emp["member_id"] not in (pr.get("assigned_member_ids") or []):
+        raise AppError(
+            f"Project code '{code}' is not assigned to you. Request assignment from your Reporting Manager ({emp.get('reporting_manager_name') or pr.get('manager_name')}).",
+            403,
+            "PROJECT_NOT_ASSIGNED",
+        )
+
     items = list(_get_json(db, _timesheets_key(cid), []) or [])
     items.insert(0, {
         "id": f"ts_{uuid.uuid4().hex[:8]}",
         "member_id": emp["member_id"],
         "full_name": emp["full_name"],
-        "project": payload.project.strip(),
+        "project_id": pr["id"],
+        "project_code": pr["code"],
+        "project": pr["name"],
         "task": payload.task.strip(),
         "work_date": payload.work_date,
         "hours": float(payload.hours),
-        "billable": bool(payload.billable),
+        "billable": pr.get("billable", True) if payload.billable is None else bool(payload.billable),
+        "manager_member_id": emp.get("reporting_manager_id") or pr.get("manager_member_id"),
+        "manager_name": emp.get("reporting_manager_name") or pr.get("manager_name"),
         "status": "submitted",
     })
     _set_json(db, _timesheets_key(cid), items, "hrms", f"HRMS timesheets for {cid}")
+    log_audit(db, "hrms.timesheet.logged", "project_code", pr["code"], auth=auth, company_id=cid, new_value={"employee": emp["full_name"], "hours": float(payload.hours)})
     db.commit()
-    return ok(build_company_hrms(db, cid), "Timesheet entry logged.")
+    return ok(build_company_hrms(db, cid), f"Logged {payload.hours}h under project code {pr['code']}.")
 
 
 @hrms_router.post("/timesheets/{ts_id}/approve")
-def approve_timesheet(ts_id: str, auth: AuthContext = Depends(require_permission("company:team_manage")), db: Session = Depends(get_db)):
+def approve_timesheet(ts_id: str, auth: AuthContext = Depends(get_current_auth), db: Session = Depends(get_db)):
     cid = _require_company_id(auth)
+    company = db.query(Company).filter_by(id=cid).first()
+    emps = _build_employees(db, company)
+    caller_emp = next((e for e in emps if e["user_id"] == auth.user.id), None)
     items = list(_get_json(db, _timesheets_key(cid), []) or [])
     target = next((x for x in items if x["id"] == ts_id), None)
     if not target:
         raise AppError("Timesheet entry not found", 404, "NOT_FOUND")
+    if caller_emp and target.get("member_id") == caller_emp["member_id"]:
+        raise AppError("You cannot approve your own timesheet.", 403, "SELF_APPROVAL_FORBIDDEN")
+    is_admin_hr = any(
+        r in ("employer_owner", "employer_admin", "ta_director", "hr_manager", "master_super_admin", "platform_admin")
+        for r in auth.roles
+    )
+    is_mgr = bool(caller_emp and target.get("manager_member_id") == caller_emp["member_id"])
+    if not is_admin_hr and not is_mgr:
+        raise AppError("Only the Reporting Manager or HR Admin can approve this timesheet.", 403, "FORBIDDEN")
     target["status"] = "approved"
+    target["approved_by"] = auth.user.full_name
     _set_json(db, _timesheets_key(cid), items, "hrms", f"HRMS timesheets for {cid}")
     db.commit()
-    return ok(build_company_hrms(db, cid), "Timesheet approved.")
+    return ok(build_company_hrms(db, cid), f"Timesheet approved by {auth.user.full_name}.")
 
 
 class TicketCreateIn(BaseModel):

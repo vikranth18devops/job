@@ -1210,9 +1210,9 @@ export const TeamManagementPage: React.FC = () => {
       accent: 'var(--hs-saffron)', soft: 'var(--hs-saffron-soft)',
     },
     {
-      id: 'L2', code: 'L2', name: 'People & HR Leadership',
-      positionDesc: 'HR Managers · Offers, approvals, onboarding & compliance',
-      roles: ['hr_manager'], defaultInviteRole: 'hr_manager',
+      id: 'L2', code: 'L2', name: 'HR & TA Leadership',
+      positionDesc: 'TA Directors & HR Managers · Offers, approvals, onboarding & compliance',
+      roles: ['ta_director', 'hr_manager'], defaultInviteRole: 'hr_manager',
       accent: 'var(--hs-jade)', soft: 'var(--hs-jade-soft)',
     },
     {
@@ -1233,6 +1233,12 @@ export const TeamManagementPage: React.FC = () => {
       roles: ['interviewer'], defaultInviteRole: 'interviewer',
       accent: 'var(--hs-ink)', soft: 'var(--hs-surface-alt)',
     },
+    {
+      id: 'DEPT', code: 'ORG', name: 'IT, Ops & All Employees',
+      positionDesc: 'IT Team, Security/IAM, Helpdesk, HR Ops & all other department employees',
+      roles: ['it_admin', 'it_security', 'it_helpdesk', 'hr_ops', 'employee'], defaultInviteRole: 'it_admin',
+      accent: '#0891B2', soft: 'rgba(8,145,178,0.12)',
+    },
     ...(customRoles.length > 0
       ? [{
           id: 'CUSTOM', code: 'CR', name: 'Custom Roles',
@@ -1245,7 +1251,9 @@ export const TeamManagementPage: React.FC = () => {
   ];
 
   const getLevelMeta = (roleCode: string) =>
-    LEVELS.find((l) => l.roles.includes(roleCode)) || LEVELS[LEVELS.length - 1];
+    LEVELS.find((l) => l.roles.includes(roleCode)) ||
+    LEVELS.find((l) => l.id === 'DEPT') ||
+    LEVELS[LEVELS.length - 1];
 
   const members: any[] = q.data?.data?.members || [];
   const needle = search.trim().toLowerCase();
@@ -1283,14 +1291,6 @@ export const TeamManagementPage: React.FC = () => {
               style={viewMode === 'orgflow' ? { backgroundColor: 'var(--hs-surface-solid)', color: 'var(--hs-ink)', boxShadow: '0 1px 2px rgba(0,0,0,0.08)' } : { color: 'var(--hs-muted)' }}
             >
               <GitFork className="w-3.5 h-3.5" /> Org Flow
-            </button>
-            <button
-              type="button"
-              onClick={() => setViewMode('hierarchy')}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-bold whitespace-nowrap transition"
-              style={viewMode === 'hierarchy' ? { backgroundColor: 'var(--hs-surface-solid)', color: 'var(--hs-ink)', boxShadow: '0 1px 2px rgba(0,0,0,0.08)' } : { color: 'var(--hs-muted)' }}
-            >
-              <LayoutGrid className="w-3.5 h-3.5" /> Levels
             </button>
             <button
               type="button"
@@ -1396,7 +1396,7 @@ export const TeamManagementPage: React.FC = () => {
           <div className="text-xl font-extrabold font-mono-num mt-0.5" style={{ color: 'var(--hs-ink)' }}>{members.length}</div>
         </button>
         {LEVELS.map((l) => {
-          const count = members.filter((m) => l.roles.includes(m.role_code)).length;
+          const count = members.filter((m) => getLevelMeta(m.role_code).id === l.id).length;
           const active = levelFilter === l.id;
           return (
             <button
@@ -1604,7 +1604,7 @@ export const TeamManagementPage: React.FC = () => {
                       style={{ gridTemplateColumns: `repeat(${branchLevels.length}, minmax(210px, 1fr))` }}
                     >
                       {branchLevels.map((lvl) => {
-                        const tierMembers = filteredMembers.filter((m) => lvl.roles.includes(m.role_code));
+                        const tierMembers = filteredMembers.filter((m) => getLevelMeta(m.role_code).id === lvl.id);
                         return (
                           <div key={lvl.id} className="flex flex-col items-center">
                             {/* Short vertical stem down into branch header */}
@@ -1677,7 +1677,7 @@ export const TeamManagementPage: React.FC = () => {
         <div className="relative pl-5 space-y-4">
           <span className="absolute left-[7px] top-4 bottom-4 w-0.5 rounded-full" style={{ backgroundColor: 'var(--hs-border)' }} />
           {visibleLevels.map((lvl) => {
-            const tierMembers = filteredMembers.filter((m) => lvl.roles.includes(m.role_code));
+            const tierMembers = filteredMembers.filter((m) => getLevelMeta(m.role_code).id === lvl.id);
             return (
               <div key={lvl.id} className="relative">
                 {/* Timeline connector node */}

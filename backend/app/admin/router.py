@@ -829,6 +829,7 @@ def admin_company_detail(company_id: str, auth: AuthContext = Depends(require_pe
         "employer_login_url": _employer_login_url(),
         "department_access": __import__("app.employers.department_access", fromlist=["build_company_dept_access"]).build_company_dept_access(db, c.id),
         "hrms": __import__("app.employers.hrms", fromlist=["build_company_hrms"]).build_company_hrms(db, c.id),
+        "enterprise_hierarchy": __import__("app.employers.enterprise_hierarchy", fromlist=["build_enterprise_hierarchy"]).build_enterprise_hierarchy(db, c.id),
     })
 
 
