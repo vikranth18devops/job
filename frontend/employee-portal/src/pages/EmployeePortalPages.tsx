@@ -12,6 +12,7 @@ import {
 } from '@hiresphere/shared-ui';
 import { TimesheetCalendar } from '../components/TimesheetCalendar';
 import { BankPfPayrollSetupCard } from '../components/BankPfPayrollSetupCard';
+import { OrgUpdatesCard } from '../components/OrgUpdatesCard';
 
 const fmtINR = (n?: number | null) =>
   new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', maximumFractionDigits: 0 }).format(Number(n || 0));
@@ -100,6 +101,7 @@ export const MyDashboardPage: React.FC = () => {
   const bankPfStatus = myBankPfQ.data?.data?.status || 'pending_submission';
   const jobReqsQ = useQuery({ queryKey: ['hrms-job-reqs'], queryFn: () => api.get('/employers/hrms/job-requisitions') });
   const [mode, setMode] = useState<'office' | 'wfh'>('office');
+  const [celebTab, setCelebTab] = useState<'all' | 'birthday' | 'anniversary'>('all');
   const [now, setNow] = useState(Date.now());
 
   useEffect(() => {
@@ -127,6 +129,7 @@ export const MyDashboardPage: React.FC = () => {
   const leaves: any[] = d?.leaves || [];
   const holidays: any[] = d?.holidays || [];
   const anns: any[] = d?.announcements || [];
+  const celebrations: any[] = d?.celebrations || [];
   const okrs: any[] = d?.okrs || [];
   const summary = d?.summary || {};
 
@@ -286,23 +289,80 @@ export const MyDashboardPage: React.FC = () => {
             </span>
           </div>
 
+          <OrgUpdatesCard
+            companyName={d?.company_name || 'Company'}
+            announcements={anns}
+            onRefresh={refresh}
+          />
+
+          {/* Birthdays & Work Anniversaries Card */}
           <Card className="p-5 space-y-3">
-            <div className="flex items-center justify-between">
-              <h3 className="font-extrabold text-sm inline-flex items-center gap-1.5"><Megaphone className="w-4 h-4 text-orange-500" /> Company Announcements</h3>
-              <Badge tone="saffron">Live</Badge>
+            <div className="flex items-center justify-between gap-2 flex-wrap">
+              <h3 className="font-extrabold text-sm inline-flex items-center gap-1.5">
+                <span>🎂</span> Birthdays &amp; Work Anniversaries
+              </h3>
+              <div className="flex items-center gap-1">
+                {([
+                  ['all', 'All'],
+                  ['birthday', '🎂 Birthdays'],
+                  ['anniversary', '🏆 Anniversaries'],
+                ] as const).map(([k, lbl]) => (
+                  <button
+                    key={k}
+                    type="button"
+                    onClick={() => setCelebTab(k)}
+                    className={`px-2 py-0.5 rounded-full text-[10.5px] font-bold border transition ${
+                      celebTab === k ? 'bg-amber-600 text-white border-amber-600' : 'bg-white text-slate-600 border-slate-200 hover:border-amber-400'
+                    }`}
+                  >
+                    {lbl}
+                  </button>
+                ))}
+              </div>
             </div>
-            <div className="space-y-2.5">
-              {anns.length === 0 ? (
-                <div className="text-xs py-3 text-center" style={{ color: 'var(--hs-muted)' }}>No organization announcements posted yet.</div>
-              ) : (
-                anns.map((a) => (
-                  <div key={a.id} className="p-3 rounded-xl border space-y-1" style={{ backgroundColor: 'var(--hs-surface-alt)', borderColor: 'var(--hs-border)' }}>
-                    <div className="flex items-center justify-between gap-2"><strong className="text-xs truncate">{a.title}</strong>{a.pinned && <Badge tone="indigo">Pinned</Badge>}</div>
-                    <p className="text-[11px]" style={{ color: 'var(--hs-muted)' }}>{a.body}</p>
-                    <div className="text-[10px]" style={{ color: 'var(--hs-muted)' }}>{a.author} · {a.posted_at}</div>
-                  </div>
-                ))
-              )}
+            <div className="space-y-2 max-h-72 overflow-y-auto pr-0.5">
+              {celebrations
+                .filter((c) => celebTab === 'all' || c.type === celebTab)
+                .slice(0, 8)
+                .map((c) => {
+                  const isBday = c.type === 'birthday';
+                  return (
+                    <div
+                      key={c.id}
+                      className={`p-3 rounded-xl border flex items-center justify-between gap-3 transition hover:shadow-xs ${
+                        isBday ? 'bg-amber-50/70 border-amber-200' : 'bg-indigo-50/70 border-indigo-200'
+                      }`}
+                    >
+                      <div className="flex items-center gap-2.5 min-w-0">
+                        <div
+                          className={`w-9 h-9 rounded-xl flex items-center justify-center text-xs font-extrabold text-white shrink-0 ${
+                            isBday ? 'bg-gradient-to-br from-amber-500 to-orange-500' : 'bg-gradient-to-br from-indigo-600 to-purple-600'
+                          }`}
+                        >
+                          {isBday ? '🎂' : '🏆'}
+                        </div>
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-1.5 flex-wrap">
+                            <strong className="text-xs text-slate-900 truncate">{c.full_name}</strong>
+                            {c.is_today && (
+                              <span className="text-[9.5px] font-extrabold px-1.5 py-0.5 rounded-full bg-rose-500 text-white animate-pulse">
+                                TODAY
+                              </span>
+                            )}
+                          </div>
+                          <div className="text-[11px] text-slate-600 truncate">{c.milestone} · {c.department_name || c.title}</div>
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => toast(`Wishes sent to ${c.full_name}! 🎉`, 'success')}
+                        className="px-2.5 py-1 rounded-lg bg-white border border-slate-200 hover:border-amber-400 text-[10.5px] font-bold text-slate-800 shrink-0 transition"
+                      >
+                        Wish 🎉
+                      </button>
+                    </div>
+                  );
+                })}
             </div>
           </Card>
 

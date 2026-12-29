@@ -1860,6 +1860,103 @@ def update_recruiter_menu_config(
     }, msg)
 
 
+# ── Unified Department-Wise Permissions & Configurations (Owner Holds All) ────
+
+DEPT_PERMISSION_CATALOG = [
+    {"key": "jobs", "label": "Jobs & Hiring", "desc": "Create, edit & view job postings"},
+    {"key": "pipeline", "label": "Pipeline Board", "desc": "Move & track candidates in funnel"},
+    {"key": "candidates", "label": "Candidate Search", "desc": "Search marketplace & start screening"},
+    {"key": "screening", "label": "Screening & Interview", "desc": "Intake, Hike %, Zoom & Paneling"},
+    {"key": "onboarding_docs", "label": "Onboarding & Docs", "desc": "Offers, Emp ID & document review"},
+    {"key": "bgv", "label": "BGV Control Tower", "desc": "Background verification access"},
+    {"key": "offer_templates", "label": "Offer Templates", "desc": "Manage 12-page offer pack themes"},
+    {"key": "finance", "label": "Finance & Payroll", "desc": "Pay ledger, weekly timesheets & Bank/PF"},
+    {"key": "team_hierarchy", "label": "Team & Hierarchy", "desc": "Manage team members & org chart"},
+    {"key": "hrms_approvals", "label": "HRMS & Approvals", "desc": "Job requisitions, leaves & updates"},
+]
+
+
+def _dept_perms_key(cid: str) -> str:
+    return f"department_permissions_config:{cid}"
+
+
+def _default_dept_perms(dept_name: str) -> dict[str, bool]:
+    dn = (dept_name or "").lower()
+    base = {p["key"]: False for p in DEPT_PERMISSION_CATALOG}
+    if "hr" in dn or "human" in dn or "talent" in dn:
+        for k in ("jobs", "pipeline", "candidates", "screening", "onboarding_docs", "offer_templates", "team_hierarchy", "hrms_approvals"):
+            base[k] = True
+    elif "finance" in dn:
+        for k in ("finance", "hrms_approvals"):
+            base[k] = True
+    elif "background" in dn or "bgv" in dn or "compliance" in dn:
+        base["bgv"] = True
+    elif "it" in dn or "devops" in dn:
+        for k in ("team_hierarchy", "hrms_approvals"):
+            base[k] = True
+    else:
+        for k in ("jobs", "pipeline", "candidates", "screening", "hrms_approvals"):
+            base[k] = True
+    return base
+
+
+class DeptPermissionsConfigIn(BaseModel):
+    matrix: dict[str, dict[str, bool]]
+
+
+@router.get("/department-permissions")
+def get_department_permissions(
+    auth: AuthContext = Depends(require_permission("company:view")),
+    db: Session = Depends(get_db),
+):
+    cid = _require_company_id(auth)
+    depts = db.query(Department).filter_by(company_id=cid).order_by(Department.name.asc()).all()
+    ps = db.query(PlatformSetting).filter_by(key=_dept_perms_key(cid)).first()
+    saved = ps.value_json if (ps and isinstance(ps.value_json, dict)) else {}
+    matrix: dict[str, dict[str, bool]] = {}
+    for d in depts:
+        defaults = _default_dept_perms(d.name)
+        s_row = saved.get(d.id) or saved.get(d.name) or {}
+        matrix[d.name] = {**defaults, **{k: bool(v) for k, v in s_row.items() if k in defaults}}
+    roles = {r.lower() for r in (auth.roles or [])}
+    is_owner = bool(roles & {"employer_owner", "master_super_admin", "platform_admin"})
+    return ok({
+        "is_owner": is_owner,
+        "owner_rule": "Employer Owner always holds ALL permissions across every department and module.",
+        "departments": [d.name for d in depts],
+        "catalog": DEPT_PERMISSION_CATALOG,
+        "matrix": matrix,
+    })
+
+
+@router.put("/department-permissions")
+def update_department_permissions(
+    payload: DeptPermissionsConfigIn,
+    auth: AuthContext = Depends(require_permission("company:view")),
+    db: Session = Depends(get_db),
+):
+    roles = {r.lower() for r in (auth.roles or [])}
+    if not (roles & {"employer_owner", "master_super_admin", "platform_admin"}):
+        raise AppError("Only the Employer Owner can modify Department-wise permissions.", 403, "OWNER_ONLY")
+    cid = _require_company_id(auth)
+    from sqlalchemy.orm.attributes import flag_modified
+    valid_keys = {p["key"] for p in DEPT_PERMISSION_CATALOG}
+    clean_matrix = {
+        dept_name: {k: bool(v) for k, v in perms.items() if k in valid_keys}
+        for dept_name, perms in payload.matrix.items()
+    }
+    key = _dept_perms_key(cid)
+    ps = db.query(PlatformSetting).filter_by(key=key).first()
+    if ps:
+        ps.value_json = clean_matrix
+        flag_modified(ps, "value_json")
+    else:
+        db.add(PlatformSetting(key=key, category="rbac", value_json=clean_matrix, description=f"Department-wise permissions for {cid}"))
+    log_audit(db, "company.department_permissions.updated", "company", cid, auth=auth, company_id=cid, new_value={"departments": list(clean_matrix.keys())})
+    db.commit()
+    return ok({"matrix": clean_matrix}, "Department-wise permissions saved successfully.")
+
+
 from app.employers.department_access import dept_access_router as _dept_access_router  # noqa: E402
 from app.employers.hrms import hrms_router as _hrms_router  # noqa: E402
 from app.employers.enterprise_hierarchy import hierarchy_router as _hierarchy_router  # noqa: E402

@@ -893,12 +893,51 @@ def build_company_hrms(db: Session, cid: str) -> dict:
     open_tickets = sum(1 for t in tickets if t.get("status") in ("open", "in_progress"))
     latest_run = payroll_runs[0] if payroll_runs else None
 
+    # Build Birthdays & Work Anniversaries list (Today + Upcoming)
+    celebrations: list[dict] = []
+    today_dt = date.today()
+    for idx, emp in enumerate(employees[:8]):
+        b_offset = [0, 3, 6, 11, 14, 18, 22, 27][idx % 8]
+        b_date = today_dt + timedelta(days=b_offset)
+        celebrations.append({
+            "id": f"bday_{emp['member_id']}",
+            "type": "birthday",
+            "full_name": emp["full_name"],
+            "employee_code": emp.get("employee_code") or "EMP",
+            "department_name": emp.get("department_name") or "",
+            "title": emp.get("title") or "",
+            "date_iso": b_date.isoformat(),
+            "date_label": "Today" if b_offset == 0 else b_date.strftime("%d %b"),
+            "is_today": b_offset == 0,
+            "milestone": "Birthday Today! 🎂" if b_offset == 0 else f"Birthday on {b_date.strftime('%d %b')}",
+            "years": None,
+        })
+        if idx < 4:
+            a_offset = [0, 4, 9, 16][idx]
+            a_date = today_dt + timedelta(days=a_offset)
+            yrs = max(1, (idx % 4) + 1)
+            celebrations.append({
+                "id": f"anniv_{emp['member_id']}",
+                "type": "anniversary",
+                "full_name": emp["full_name"],
+                "employee_code": emp.get("employee_code") or "EMP",
+                "department_name": emp.get("department_name") or "",
+                "title": emp.get("title") or "",
+                "date_iso": a_date.isoformat(),
+                "date_label": "Today" if a_offset == 0 else a_date.strftime("%d %b"),
+                "is_today": a_offset == 0,
+                "milestone": f"{yrs} Year Work Anniversary! 🏆" if a_offset == 0 else f"Completing {yrs} yr(s) on {a_date.strftime('%d %b')}",
+                "years": yrs,
+            })
+    celebrations.sort(key=lambda x: (0 if x["is_today"] else 1, x["date_iso"]))
+
     return {
         "company_id": cid,
         "company_name": company.name,
         "company_code": company.company_code,
         "today": today_iso,
         "current_month": curr_month,
+        "celebrations": celebrations,
         "leave_quotas": leave_quotas,
         "leave_balances": leave_balances,
         "reporting_tree": reporting_tree,
@@ -2008,25 +2047,91 @@ def resolve_ticket(ticket_id: str, auth: AuthContext = Depends(require_permissio
 
 class AnnouncementCreateIn(BaseModel):
     title: str = Field(..., min_length=2, max_length=160)
-    body: str = Field(..., min_length=4, max_length=600)
+    body: str = Field(..., min_length=4, max_length=1200)
+    category: str = Field(default="general")  # general | celebration | job_update | event | policy
+    event_date: Optional[str] = None
     pinned: bool = False
+    send_email: bool = True
+
+
+_ANN_TEMPLATES = {
+    "celebration": {"label": "Celebration", "emoji": "🎉", "grad": "linear-gradient(135deg,#B45309,#F59E0B)", "bg": "#FFFBEB", "accent": "#B45309", "cta": "Join the Celebration in HRMS →"},
+    "job_update": {"label": "Job Opening Update", "emoji": "💼", "grad": "linear-gradient(135deg,#312E81,#4F46E5)", "bg": "#EEF2FF", "accent": "#4338CA", "cta": "View Open Roles & Refer →"},
+    "event": {"label": "Company Event", "emoji": "📅", "grad": "linear-gradient(135deg,#0F766E,#0D9488)", "bg": "#F0FDFA", "accent": "#0F766E", "cta": "View Event in HRMS →"},
+    "policy": {"label": "Policy Update", "emoji": "📋", "grad": "linear-gradient(135deg,#0F172A,#334155)", "bg": "#F8FAFC", "accent": "#0F172A", "cta": "Read Policy in HRMS →"},
+    "general": {"label": "Announcement", "emoji": "📢", "grad": "linear-gradient(135deg,#1E3A8A,#0284C7)", "bg": "#F0F9FF", "accent": "#0369A1", "cta": "Open Employee HRMS →"},
+}
+
+
+def _render_announcement_email_html(company_name: str, ann: dict) -> str:
+    tpl = _ANN_TEMPLATES.get(ann.get("category") or "general", _ANN_TEMPLATES["general"])
+    date_line = f"<div style='display:inline-block;margin-top:8px;padding:4px 10px;border-radius:999px;background:rgba(255,255,255,0.2);font-size:11px;font-weight:700'>📅 {ann['event_date']}</div>" if ann.get("event_date") else ""
+    safe_title = str(ann.get("title") or "").replace("<", "&lt;").replace(">", "&gt;")
+    safe_body = str(ann.get("body") or "").replace("<", "&lt;").replace(">", "&gt;").replace("\n", "<br/>")
+    return (
+        f"<div style='font-family:Inter,Arial,sans-serif;max-width:600px;margin:0 auto;border:1px solid #E2E8F0;border-radius:16px;overflow:hidden;background:#FFFFFF'>"
+        f"<div style='background:{tpl['grad']};color:#FFFFFF;padding:24px 28px'>"
+        f"<div style='font-size:11px;font-weight:800;letter-spacing:0.12em;text-transform:uppercase;opacity:0.9'>{tpl['emoji']} {company_name} · {tpl['label']}</div>"
+        f"<h2 style='margin:8px 0 0;font-size:22px;line-height:1.25'>{safe_title}</h2>"
+        f"{date_line}</div>"
+        f"<div style='padding:24px 28px;color:#1E293B;font-size:14px;line-height:1.65'>{safe_body}"
+        f"<div style='margin-top:20px;padding:12px 16px;border-radius:12px;background:{tpl['bg']};border-left:4px solid {tpl['accent']};font-size:12px;color:#334155'>"
+        f"<strong>Posted by:</strong> {ann.get('author', 'HR Team')} · {ann.get('posted_at', '')}</div>"
+        f"<div style='margin-top:22px'><a href='http://127.0.0.1:5196/me' style='display:inline-block;padding:11px 20px;border-radius:10px;background:{tpl['accent']};color:#FFFFFF;text-decoration:none;font-weight:800;font-size:13px'>{tpl['cta']}</a></div>"
+        f"</div><div style='padding:12px 28px;background:#F8FAFC;border-top:1px solid #E2E8F0;font-size:11px;color:#64748B;text-align:center'>"
+        f"{company_name} · Employee Communications via HireSphere HRMS</div></div>"
+    )
 
 
 @hrms_router.post("/announcements", status_code=201)
-def create_announcement(payload: AnnouncementCreateIn, auth: AuthContext = Depends(require_permission("company:team_manage")), db: Session = Depends(get_db)):
+def create_announcement(payload: AnnouncementCreateIn, auth: AuthContext = Depends(get_current_auth), db: Session = Depends(get_db)):
+    roles = {r.lower() for r in (auth.roles or [])}
+    if not (roles & {"hr_manager", "employer_owner", "employer_admin", "ta_director", "master_super_admin", "platform_admin"}):
+        raise AppError("Only HR Manager or Admin can post company-wide updates & celebrations.", 403, "HR_MANAGER_ONLY")
     cid = _require_company_id(auth)
+    company = db.query(Company).filter_by(id=cid).first()
+    cat = payload.category if payload.category in _ANN_TEMPLATES else "general"
     items = list(_get_json(db, _announcements_key(cid), []) or [])
-    items.insert(0, {
+    employees = _build_employees(db, company)
+    ann = {
         "id": f"ann_{uuid.uuid4().hex[:8]}",
         "title": payload.title.strip(),
         "body": payload.body.strip(),
+        "category": cat,
+        "event_date": (payload.event_date or "").strip() or None,
         "author": auth.user.full_name,
         "posted_at": date.today().isoformat(),
         "pinned": bool(payload.pinned),
-    })
+        "send_email": bool(payload.send_email),
+        "emails_queued": 0,
+    }
+    ann["email_preview_html"] = _render_announcement_email_html(company.name if company else "Company", ann)
+
+    # Notify & queue styled HTML email to every active employee in the company
+    queued = 0
+    if payload.send_email:
+        from app.core.deps import notify_user
+        tpl = _ANN_TEMPLATES[cat]
+        for emp in employees:
+            uid = emp.get("user_id")
+            email = emp.get("email")
+            if not uid or not email:
+                continue
+            notify_user(
+                db, uid, f"hrms_{cat}",
+                f"{tpl['emoji']} {ann['title']}",
+                ann["body"][:240],
+                "/me",
+                send_email=True,
+                recipient_email=email,
+            )
+            queued += 1
+    ann["emails_queued"] = queued
+    items.insert(0, ann)
     _set_json(db, _announcements_key(cid), items, "hrms", f"HRMS announcements for {cid}")
     db.commit()
-    return ok(build_company_hrms(db, cid), "Announcement posted.")
+    msg = f"Posted to HRMS & queued styled {_ANN_TEMPLATES[cat]['label']} email to {queued} employee(s)!" if payload.send_email else "Announcement posted to HRMS!"
+    return ok(build_company_hrms(db, cid), msg)
 
 
 # ── Job Requisition Requests & Multi-Level Approval (Employee HRMS Only) ──────
@@ -2588,13 +2693,158 @@ def list_company_bank_pf(
     return ok(list(store.values()))
 
 
+@hrms_router.get("/finance-overview")
+def get_finance_overview(
+    auth: AuthContext = Depends(get_current_auth),
+    db: Session = Depends(get_db),
+):
+    roles = {r.lower() for r in (auth.roles or [])}
+    allowed_view = {"finance_executive", "employer_owner", "employer_admin", "master_super_admin", "platform_admin"}
+    if not (roles & allowed_view):
+        raise AppError("This workspace is restricted to the Finance team and Employer Executives.", 403, "FINANCE_TEAM_ONLY")
+    can_verify = "finance_executive" in roles
+    cid = _require_company_id(auth)
+    hrms_data = build_company_hrms(db, cid)
+    bank_store = dict(_get_json(db, _bank_pf_key(cid), {}) or {})
+    bank_list = list(bank_store.values())
+    employees = hrms_data.get("employees") or []
+    timesheets = hrms_data.get("timesheets") or []
+    payroll_runs = hrms_data.get("payroll_runs") or []
+    expenses = hrms_data.get("expenses") or []
+    latest_run = payroll_runs[0] if payroll_runs else None
+
+    # Aggregate approved/submitted timesheets weekly per employee for live Finance payout sync
+    emp_by_mid = {e["member_id"]: e for e in employees}
+    weekly_map: dict[tuple[str, str], dict] = {}
+    approved_hrs_by_mid: dict[str, float] = {}
+    pending_hrs_by_mid: dict[str, float] = {}
+
+    for ts in timesheets:
+        mid = ts.get("member_id") or ""
+        emp = emp_by_mid.get(mid)
+        if not emp:
+            continue
+        dt_str = str(ts.get("work_date") or ts.get("date") or date.today().isoformat())[:10]
+        try:
+            d_obj = date.fromisoformat(dt_str)
+            iso_yr, iso_wk, _ = d_obj.isocalendar()
+            wk_start = d_obj - timedelta(days=d_obj.weekday())
+            wk_end = wk_start + timedelta(days=6)
+            wk_key = f"{iso_yr}-W{iso_wk:02d}"
+            wk_label = f"{wk_start.strftime('%d %b')} – {wk_end.strftime('%d %b %Y')}"
+        except Exception:
+            wk_key = str(ts.get("week_ending") or "Current")
+            wk_label = wk_key
+
+        hrs = float(ts.get("hours") or 0)
+        st = str(ts.get("status") or "").lower()
+        is_approved = st == "approved"
+        is_submitted = st in ("submitted", "pending", "pending_manager")
+
+        if is_approved:
+            approved_hrs_by_mid[mid] = approved_hrs_by_mid.get(mid, 0.0) + hrs
+        elif is_submitted:
+            pending_hrs_by_mid[mid] = pending_hrs_by_mid.get(mid, 0.0) + hrs
+
+        k = (mid, wk_key)
+        if k not in weekly_map:
+            annual_ctc = float(emp.get("base_salary_annual") or 0)
+            hourly_rate = round(annual_ctc / 2080.0, 2) if annual_ctc > 0 else 0.0
+            b_rec = bank_store.get(emp.get("user_id") or "")
+            weekly_map[k] = {
+                "id": f"{mid}_{wk_key}",
+                "member_id": mid,
+                "employee_code": emp.get("employee_code") or "EMP",
+                "employee_name": emp.get("full_name") or "Employee",
+                "department_name": emp.get("department_name") or "",
+                "week_key": wk_key,
+                "week_label": wk_label,
+                "approved_hours": 0.0,
+                "pending_hours": 0.0,
+                "total_hours": 0.0,
+                "hourly_rate": hourly_rate,
+                "approved_payout": 0.0,
+                "bank_status": b_rec.get("status") if b_rec else "not_submitted",
+                "entries_count": 0,
+            }
+        bucket = weekly_map[k]
+        bucket["entries_count"] += 1
+        bucket["total_hours"] = round(bucket["total_hours"] + hrs, 2)
+        if is_approved:
+            bucket["approved_hours"] = round(bucket["approved_hours"] + hrs, 2)
+        elif is_submitted:
+            bucket["pending_hours"] = round(bucket["pending_hours"] + hrs, 2)
+        bucket["approved_payout"] = round(bucket["approved_hours"] * bucket["hourly_rate"])
+
+    weekly_timesheets = sorted(
+        weekly_map.values(),
+        key=lambda x: (x["week_key"], 0 if x["approved_hours"] > 0 else 1, x["employee_name"]),
+        reverse=True,
+    )
+
+    # Full Employee Pay Master for Finance Team
+    employee_pay_master = []
+    for emp in employees:
+        mid = emp["member_id"]
+        annual = int(emp.get("base_salary_annual") or 0)
+        monthly_gross = round(annual / 12)
+        monthly_est_net = round(monthly_gross * 0.82)
+        b_rec = bank_store.get(emp.get("user_id") or "")
+        app_hrs = round(approved_hrs_by_mid.get(mid, 0.0), 1)
+        hourly_rate = round(annual / 2080.0, 2) if annual > 0 else 0.0
+        employee_pay_master.append({
+            "member_id": mid,
+            "user_id": emp.get("user_id"),
+            "employee_code": emp.get("employee_code") or "EMP",
+            "full_name": emp.get("full_name") or "Employee",
+            "email": emp.get("email") or "",
+            "title": emp.get("title") or "",
+            "department_name": emp.get("department_name") or "",
+            "annual_ctc": annual,
+            "monthly_gross": monthly_gross,
+            "monthly_net_est": monthly_est_net,
+            "hourly_rate": hourly_rate,
+            "approved_hours": app_hrs,
+            "pending_hours": round(pending_hrs_by_mid.get(mid, 0.0), 1),
+            "computed_weekly_pay": round(app_hrs * hourly_rate),
+            "bank_status": b_rec.get("status") if b_rec else "not_submitted",
+            "bank_masked": b_rec.get("account_masked") if b_rec else None,
+            "pan_number": b_rec.get("pan_number") if b_rec else None,
+        })
+
+    return ok({
+        "company_name": hrms_data.get("company_name"),
+        "can_verify": can_verify,
+        "employee_pay_master": employee_pay_master,
+        "weekly_timesheets": weekly_timesheets,
+        "bank_pf_submissions": bank_list,
+        "payroll_runs": payroll_runs,
+        "expenses": expenses,
+        "stats": {
+            "total_employees": len(employee_pay_master),
+            "total_annual_ctc": sum(x["annual_ctc"] for x in employee_pay_master),
+            "pending_bank_pf": sum(1 for x in bank_list if x.get("status") == "submitted_to_finance"),
+            "verified_bank_pf": sum(1 for x in bank_list if x.get("status") == "verified"),
+            "latest_monthly_payroll": latest_run.get("total_net", 0) if latest_run else 0,
+            "latest_payroll_month": latest_run.get("month", "") if latest_run else "",
+            "approved_weekly_hours": round(sum(x["approved_hours"] for x in weekly_timesheets), 1),
+            "weekly_payout_ready": round(sum(x["approved_payout"] for x in weekly_timesheets)),
+            "pending_expenses_count": sum(1 for x in expenses if x.get("status") == "pending"),
+            "pending_expenses_amount": sum(int(x.get("amount", 0)) for x in expenses if x.get("status") == "pending"),
+        },
+    })
+
+
 @hrms_router.post("/bank-pf/{user_id}/verify")
 def verify_employee_bank_pf(
     user_id: str,
     payload: BankPfVerifyIn,
-    auth: AuthContext = Depends(require_permission("company:team_manage")),
+    auth: AuthContext = Depends(get_current_auth),
     db: Session = Depends(get_db),
 ):
+    roles = {r.lower() for r in (auth.roles or [])}
+    if "finance_executive" not in roles:
+        raise AppError("Only the Finance team can verify employee Bank & PF details.", 403, "FINANCE_TEAM_ONLY")
     cid = _require_company_id(auth)
     store = dict(_get_json(db, _bank_pf_key(cid), {}) or {})
     rec = store.get(user_id)

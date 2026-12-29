@@ -8,6 +8,8 @@ import {
 } from 'lucide-react';
 import { api, CompanyLogo, PortalShell, useAuth } from '@hiresphere/shared-ui';
 import { RecruiterConfigPage } from './pages/RecruiterConfigPage';
+import { FinancePortalPage } from './pages/FinancePortalPage';
+import { ConfigurationsPage } from './pages/ConfigurationsPage';
 import { EmployerAuthPage } from './pages/EmployerAuthPage';
 import { EmployerDashboardPage } from './pages/EmployerDashboardPage';
 import { EmployerAnalyticsPage } from './pages/EmployerAnalyticsPage';
@@ -71,16 +73,25 @@ const ProtectedLayout: React.FC<{ children: React.ReactNode }> = ({ children }) 
   const isBgvOnly =
     Boolean(roles.includes('bgv_executive')) &&
     !roles.some((r: string) => ATS_ADMIN_ROLES.includes(r));
-  const isHrmsOnly = !isBgvOnly && !roles.some((r: string) => ATS_ADMIN_ROLES.includes(r));
+  const isFinanceOnly =
+    Boolean(roles.includes('finance_executive')) &&
+    !roles.some((r: string) => ATS_ADMIN_ROLES.includes(r));
+  const isHrmsOnly = !isBgvOnly && !isFinanceOnly && !roles.some((r: string) => ATS_ADMIN_ROLES.includes(r));
   const isRecruiterOnly =
     Boolean(roles.includes('recruiter')) &&
     !roles.some((r: string) => ['employer_owner', 'employer_admin', 'hr_manager', 'ta_director', 'master_super_admin', 'platform_admin'].includes(r));
   const canConfigureRecruiter = roles.some((r: string) => ['hr_manager', 'employer_owner', 'master_super_admin', 'platform_admin'].includes(r));
+  const canViewFinance = roles.some((r: string) => ['finance_executive', 'employer_owner', 'employer_admin', 'master_super_admin', 'platform_admin'].includes(r));
   const recModules: Record<string, boolean> | null = recCfgQ.data?.data?.modules || null;
 
   // BGV Officers get a dedicated BGV Control Tower workspace (segregation of duties)
   if (isBgvOnly && location.pathname !== '/bgv-control') {
     return <Navigate to="/bgv-control" replace />;
+  }
+
+  // Finance Team gets a dedicated Finance & Payroll workspace ONLY (segregation of duties)
+  if (isFinanceOnly && location.pathname !== '/finance') {
+    return <Navigate to="/finance" replace />;
   }
 
   // Employees only get access to the HRMS portal — block all ATS/Admin routes & menus
@@ -92,6 +103,10 @@ const ProtectedLayout: React.FC<{ children: React.ReactNode }> = ({ children }) 
     ? [
         { to: '/bgv-control', label: 'BGV Control Tower', group: 'BGV Portal', icon: <ShieldCheck className="w-4 h-4" /> },
       ]
+    : isFinanceOnly
+      ? [
+          { to: '/finance', label: 'Finance & Payroll', group: 'Finance Portal', icon: <CreditCard className="w-4 h-4" /> },
+        ]
     : isHrmsOnly
       ? [
           { to: '/hrms', label: 'HRMS', group: 'Employee Portal', icon: <ClipboardCheck className="w-4 h-4" /> },
@@ -117,9 +132,15 @@ const ProtectedLayout: React.FC<{ children: React.ReactNode }> = ({ children }) 
         { to: '/enterprise-hierarchy', label: 'Global Hierarchy', group: 'Workspace', icon: <Globe className="w-4 h-4" /> },
         { to: '/department-teams', label: 'Departments & Access', group: 'Workspace', icon: <ShieldCheck className="w-4 h-4" /> },
         { to: '/hrms', label: 'HRMS', group: 'Workspace', icon: <ClipboardCheck className="w-4 h-4" /> },
+        ...(canViewFinance
+          ? [{ to: '/finance', label: 'Finance & Payroll', group: 'Workspace', icon: <CreditCard className="w-4 h-4" /> }]
+          : []),
         { to: '/integrations', label: 'Integrations', group: 'Workspace', icon: <Plug className="w-4 h-4" /> },
         ...(canConfigureRecruiter
           ? [{ to: '/recruiter-config', label: 'Recruiter Config', group: 'Workspace', icon: <SlidersHorizontal className="w-4 h-4" /> }]
+          : []),
+        ...(canViewFinance
+          ? [{ to: '/configurations', label: 'Configurations', group: 'Workspace', icon: <ShieldCheck className="w-4 h-4" /> }]
           : []),
         { to: '/settings', label: 'Settings', group: 'Workspace', icon: <Settings className="w-4 h-4" /> },
       ];
@@ -171,6 +192,8 @@ export default function App() {
       <Route path="/billing" element={<ProtectedLayout><EmployerBillingPage /></ProtectedLayout>} />
       <Route path="/integrations" element={<ProtectedLayout><EmployerIntegrationsPage /></ProtectedLayout>} />
       <Route path="/recruiter-config" element={<ProtectedLayout><RecruiterConfigPage /></ProtectedLayout>} />
+      <Route path="/finance" element={<ProtectedLayout><FinancePortalPage /></ProtectedLayout>} />
+      <Route path="/configurations" element={<ProtectedLayout><ConfigurationsPage /></ProtectedLayout>} />
       <Route path="/settings" element={<ProtectedLayout><EmployerSettingsPage /></ProtectedLayout>} />
       <Route path="*" element={<Navigate to="/" replace />} />
     </Routes>
