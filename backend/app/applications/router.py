@@ -124,30 +124,88 @@ def apply_to_job(payload: ApplyIn, auth: AuthContext = Depends(require_permissio
 
 @router.get("/mine")
 def my_applications(auth: AuthContext = Depends(get_current_auth), db: Session = Depends(get_db)):
-    cand = db.query(CandidateProfile).filter_by(user_id=auth.user.id).first()
-    if not cand:
-        return ok([])
     from app.core.mock_data import filter_applications
-    rows = filter_applications(db.query(Application).filter_by(candidate_id=cand.id), db).order_by(Application.created_at.desc()).all()
+    from app.models import PlatformSetting
+
+    cand = db.query(CandidateProfile).filter_by(user_id=auth.user.id).first()
     items = []
-    for a in rows:
-        job = db.query(Job).filter_by(id=a.job_id).first()
-        comp = db.query(Company).filter_by(id=a.company_id).first()
-        hist = db.query(ApplicationStatusHistory).filter_by(application_id=a.id).order_by(ApplicationStatusHistory.created_at.asc()).all()
-        items.append({
-            "id": a.id,
-            "job_id": a.job_id,
-            "job_title": job.title if job else "Removed role",
-            "company_name": comp.name if comp else "",
-            "city": job.city if job else "",
-            "work_mode": job.work_mode if job else "",
-            "status": a.status,
-            "current_stage_code": a.current_stage_code,
-            "match_score": a.match_score,
-            "cover_letter": a.cover_letter,
-            "created_at": a.created_at.isoformat(),
-            "timeline": [{"previous_status": h.previous_status, "new_status": h.new_status, "note": h.note, "at": h.created_at.isoformat()} for h in hist],
-        })
+    seen_app_ids: set[str] = set()
+    seen_req_ids: set[str] = set()
+
+    if cand:
+        rows = filter_applications(db.query(Application).filter_by(candidate_id=cand.id), db).order_by(Application.created_at.desc()).all()
+        for a in rows:
+            job = db.query(Job).filter_by(id=a.job_id).first()
+            comp = db.query(Company).filter_by(id=a.company_id).first()
+            hist = db.query(ApplicationStatusHistory).filter_by(application_id=a.id).order_by(ApplicationStatusHistory.created_at.asc()).all()
+            seen_app_ids.add(a.id)
+            items.append({
+                "id": a.id,
+                "job_id": a.job_id,
+                "job_title": job.title if job else "Removed role",
+                "company_name": comp.name if comp else "",
+                "city": job.city if job else "",
+                "work_mode": job.work_mode if job else "",
+                "status": a.status,
+                "current_stage_code": a.current_stage_code,
+                "match_score": a.match_score,
+                "cover_letter": a.cover_letter,
+                "created_at": a.created_at.isoformat(),
+                "timeline": [{"previous_status": h.previous_status, "new_status": h.new_status, "note": h.note, "at": h.created_at.isoformat()} for h in hist],
+            })
+
+    # Merge sourced / lifecycle REQ-ID requests so Start Screening immediately shows in Candidate Applications
+    user_email_lc = (auth.user.email or "").lower()
+    for ps in db.query(PlatformSetting).filter(PlatformSetting.key.like("lifecycle_bgv:%")).all():
+        data = ps.value_json if isinstance(ps.value_json, dict) else {}
+        cid = data.get("company_id") or ps.key.split(":", 1)[-1]
+        comp = db.query(Company).filter_by(id=cid).first()
+        comp_name = comp.name if comp else "Hiring Company"
+        for req in data.get("requests", []):
+            is_match = (req.get("candidate_email") or "").lower() == user_email_lc or (cand and req.get("candidate_profile_id") == cand.id)
+            if not is_match:
+                continue
+            rid = req.get("recruitment_request_id")
+            if rid:
+                seen_req_ids.add(rid)
+            safe_timeline = [
+                {
+                    "previous_status": h.get("previous_status"),
+                    "new_status": h.get("current_status"),
+                    "note": h.get("candidate_remarks") or "",
+                    "at": h.get("updated_at"),
+                }
+                for h in (req.get("history") or [])
+            ]
+            app_id = req.get("application_id")
+            if app_id and app_id in seen_app_ids:
+                existing = next((x for x in items if x["id"] == app_id), None)
+                if existing:
+                    existing["recruitment_request_id"] = rid
+                    existing["lifecycle_status"] = req.get("status")
+                    existing["offer_released"] = bool(req.get("offer") or req.get("status") in ("Offer Released", "Offer Accepted", "Offer Confirmed"))
+                    if safe_timeline:
+                        existing["timeline"] = safe_timeline
+                continue
+            # Sourced directly from Candidate Search → Start Screening (no prior Application row)
+            items.insert(0, {
+                "id": req.get("id"),
+                "job_id": req.get("job_id") or "",
+                "job_title": req.get("job_title") or "Open Role",
+                "company_name": comp_name,
+                "city": (comp.city if comp else "") or "Hybrid",
+                "work_mode": "hybrid",
+                "status": req.get("status") or "Screening in Progress",
+                "current_stage_code": (req.get("status") or "screening").lower().replace(" ", "_"),
+                "recruitment_request_id": rid,
+                "lifecycle_status": req.get("status"),
+                "offer_released": bool(req.get("offer") or req.get("status") in ("Offer Released", "Offer Accepted", "Offer Confirmed")),
+                "match_score": req.get("match_score") or 85,
+                "cover_letter": None,
+                "created_at": req.get("created_at") or req.get("updated_at"),
+                "timeline": safe_timeline,
+            })
+
     return ok(items)
 
 

@@ -1,17 +1,16 @@
-import React, { useState } from 'react';
+import React from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Link, useNavigate } from 'react-router-dom';
 import {
   ArrowRight, ArrowUpRight, Bookmark, Briefcase, Calendar, CheckCircle2,
-  ChevronRight, ClipboardCheck, Compass, FileText, LayoutGrid, Minus,
-  Rows3, Sparkles, SquareStack, User,
+  ClipboardCheck, Compass, Copy, FileText, Flame, Lock, MapPin, ShieldCheck,
+  Sparkles, TrendingUp, UserCheck, Zap,
 } from 'lucide-react';
 import {
-  api, API_BASE, Button, CompanyLogo, RadialGauge, SkeletonCard,
-  formatSalary, useAuth, useTheme,
+  api, API_BASE, Badge, CompanyLogo, RadialGauge, SkeletonCard,
+  formatSalary, useAuth, useToast,
 } from '@hiresphere/shared-ui';
-
-type DashViewMode = 'bento' | 'compact' | 'tiles' | 'split';
+import { MarketplaceExplorerSections } from '../components/MarketplaceExplorerSections';
 
 function resolveAsset(url?: string | null): string | null {
   if (!url) return null;
@@ -27,583 +26,397 @@ function getGreeting(): string {
   return 'Good evening';
 }
 
+/**
+ * Job Seeker Home Hub — Executive Split Cockpit Layout.
+ * Sticky Left Profile & Workspace Identity Column (3 cols) paired with
+ * Right Live Career Cockpit (9 cols), followed by Marketplace Explorer below.
+ */
 export const DashboardPage: React.FC = () => {
   const { user } = useAuth();
-  const { skinMeta } = useTheme();
+  const { toast } = useToast();
   const nav = useNavigate();
-  const [viewMode, setViewMode] = useState<DashViewMode>(() => {
-    const saved = localStorage.getItem('hs_cand_dash_view') as DashViewMode;
-    return ['bento', 'compact', 'tiles', 'split'].includes(saved) ? saved : 'bento';
-  });
-
-  const switchView = (m: DashViewMode) => {
-    setViewMode(m);
-    localStorage.setItem('hs_cand_dash_view', m);
-  };
 
   const dashQ = useQuery({ queryKey: ['cand-dash'], queryFn: () => api.get('/candidates/dashboard') });
   const recQ = useQuery({ queryKey: ['cand-rec'], queryFn: () => api.get('/jobs/recommended') });
   const profQ = useQuery({ queryKey: ['cand-profile'], queryFn: () => api.get('/candidates/profile') });
+  const lifecycleQ = useQuery({ queryKey: ['cand-lifecycle-me'], queryFn: () => api.get('/employers/lifecycle/candidate/me') });
 
   const d = dashQ.data?.data;
   const recs: any[] = recQ.data?.data || [];
   const profile = profQ.data?.data;
+  const hasOfferOrOnboarding = Boolean(lifecycleQ.data?.data?.has_offer_or_onboarding);
+  const onboardingReqs: any[] = lifecycleQ.data?.data?.onboarding_requests || [];
+  const lifecycleReqs: any[] = lifecycleQ.data?.data?.requests || [];
 
   const firstName = (user?.full_name || 'Candidate').split(' ')[0];
   const avatarSrc = resolveAsset(user?.avatar_url || profile?.avatar_url);
+  const panId: string | null = d?.pan_id || profile?.pan_id || user?.pan_id || null;
   const completionPct: number = d?.completion_percentage ?? 0;
   const resumeScore: number = d?.resume_score ?? 0;
   const upcomingInterviews: any[] = d?.upcoming_interviews || [];
-
   const totalApps = d?.total_applications ?? 0;
   const funnelMax = Math.max(1, totalApps);
+
   const funnelRows = [
-    { label: 'Applied', count: totalApps, color: skinMeta.chartPalette[4] || '#334155' },
-    { label: 'In Review', count: d?.under_review ?? 0, color: skinMeta.primary },
-    { label: 'Shortlisted', count: d?.shortlisted ?? 0, color: skinMeta.secondary },
-    { label: 'Offers', count: d?.offers ?? 0, color: skinMeta.ai },
+    { label: 'Applied', count: totalApps, color: '#0F172A', bg: '#F1F5F9' },
+    { label: 'In Review', count: d?.under_review ?? 0, color: '#2563EB', bg: '#EFF6FF' },
+    { label: 'Shortlisted', count: d?.shortlisted ?? 0, color: '#EA580C', bg: '#FFF7ED' },
+    { label: 'Offers', count: d?.offers ?? 0, color: '#059669', bg: '#ECFDF5' },
   ];
 
-  const stats = [
-    {
-      idx: '01',
-      label: 'Applications',
-      value: String(d?.total_applications ?? 0),
-      note: `${d?.under_review ?? 0} in review`,
-      icon: <Briefcase className="w-4 h-4" />,
-      color: skinMeta.primary,
-      tint: 'rgba(13, 148, 136, 0.10)',
-      to: '/applications',
-    },
-    {
-      idx: '02',
-      label: 'Shortlisted',
-      value: String(d?.shortlisted ?? 0),
-      note: `${d?.offers ?? 0} offer(s)`,
-      icon: <CheckCircle2 className="w-4 h-4" />,
-      color: 'var(--hs-saffron)',
-      tint: 'var(--hs-saffron-soft)',
-      to: '/applications',
-    },
-    {
-      idx: '03',
-      label: 'Saved Roles',
-      value: String(d?.saved_jobs ?? 0),
-      note: `${d?.active_alerts ?? 0} alert(s)`,
-      icon: <Bookmark className="w-4 h-4" />,
-      color: 'var(--hs-jade)',
-      tint: 'var(--hs-jade-soft)',
-      to: '/saved',
-    },
-    {
-      idx: '04',
-      label: 'Resume Score',
-      value: `${resumeScore}%`,
-      note: `${d?.pending_assessments ?? 0} test(s) due`,
-      icon: <FileText className="w-4 h-4" />,
-      color: skinMeta.ai,
-      tint: 'rgba(99, 102, 241, 0.12)',
-      to: '/resumes',
-    },
+  const kpis = [
+    { label: 'Applications', value: d?.total_applications ?? 0, sub: `${d?.under_review ?? 0} in review`, icon: <Briefcase className="w-4 h-4" />, color: '#1D4ED8', bg: '#EFF6FF', border: '#BFDBFE', to: '/applications' },
+    { label: 'Shortlisted', value: d?.shortlisted ?? 0, sub: `${d?.offers ?? 0} offer(s)`, icon: <Flame className="w-4 h-4" />, color: '#C2410C', bg: '#FFF7ED', border: '#FED7AA', to: '/applications' },
+    { label: 'Saved Roles', value: d?.saved_jobs ?? 0, sub: `${d?.active_alerts ?? 0} alert(s)`, icon: <Bookmark className="w-4 h-4" />, color: '#047857', bg: '#ECFDF5', border: '#A7F3D0', to: '/saved' },
+    { label: 'Resume Score', value: `${resumeScore}%`, sub: `${d?.pending_assessments ?? 0} test(s) due`, icon: <Sparkles className="w-4 h-4" />, color: '#6D28D9', bg: '#F5F3FF', border: '#DDD6FE', to: '/resumes' },
   ];
 
-  const quickLinks = [
-    { label: 'Recommended', sub: 'Matched to your skills', count: recs.length, to: '/recommended', icon: <Sparkles className="w-4 h-4" /> },
-    { label: 'Assessments', sub: 'Pending skill tests', count: d?.pending_assessments ?? 0, to: '/assessments', icon: <ClipboardCheck className="w-4 h-4" /> },
-    { label: 'Interviews', sub: 'Upcoming rounds', count: upcomingInterviews.length, to: '/interviews', icon: <Calendar className="w-4 h-4" /> },
-    { label: 'Career Hub', sub: 'Reviews & referrals', count: null as number | null, to: '/resources', icon: <Compass className="w-4 h-4" /> },
+  const sideLinks = [
+    { label: 'Recommended', count: recs.length, to: '/recommended', icon: <Zap className="w-3.5 h-3.5" />, color: '#4F46E5', bg: '#EEF2FF' },
+    { label: 'Assessments', count: d?.pending_assessments ?? 0, to: '/assessments', icon: <ClipboardCheck className="w-3.5 h-3.5" />, color: '#EA580C', bg: '#FFF7ED' },
+    { label: 'Interviews', count: upcomingInterviews.length, to: '/interviews', icon: <Calendar className="w-3.5 h-3.5" />, color: '#059669', bg: '#ECFDF5' },
+    ...(hasOfferOrOnboarding
+      ? [{ label: 'Onboarding & Docs', count: onboardingReqs.length, to: '/onboarding', icon: <UserCheck className="w-3.5 h-3.5" />, color: '#0284C7', bg: '#F0F9FF' }]
+      : []),
+    { label: 'Career Hub', count: null as number | null, to: '/resources', icon: <Compass className="w-3.5 h-3.5" />, color: '#334155', bg: '#F1F5F9' },
   ];
-
-  const viewSwitcher = (
-    <div
-      className="inline-flex items-center p-0.5 rounded-lg border shrink-0"
-      style={{ backgroundColor: 'var(--hs-surface-alt)', borderColor: 'var(--hs-border)' }}
-      role="tablist"
-      aria-label="Dashboard view style"
-    >
-      {([
-        { id: 'bento', label: 'Bento', icon: <LayoutGrid className="w-3 h-3" /> },
-        { id: 'compact', label: 'Minimal', icon: <Minus className="w-3 h-3" /> },
-        { id: 'tiles', label: 'Tiles', icon: <SquareStack className="w-3 h-3" /> },
-        { id: 'split', label: 'Executive', icon: <Rows3 className="w-3 h-3" /> },
-      ] as { id: DashViewMode; label: string; icon: React.ReactNode }[]).map((v) => {
-        const active = viewMode === v.id;
-        return (
-          <button
-            key={v.id}
-            type="button"
-            onClick={() => switchView(v.id)}
-            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-[11px] font-semibold transition"
-            style={
-              active
-                ? { backgroundColor: 'var(--hs-surface-solid)', color: 'var(--hs-ink)', boxShadow: '0 1px 2px rgba(0,0,0,0.08)' }
-                : { color: 'var(--hs-muted)' }
-            }
-          >
-            {v.icon}
-            <span className="hidden sm:inline">{v.label}</span>
-          </button>
-        );
-      })}
-    </div>
-  );
 
   return (
-    <div className="space-y-6">
-      {/* Top Toolbar with Greeting & Instant View Switcher */}
-      <header className="flex flex-col md:flex-row md:items-center justify-between gap-3 pt-1">
-        <div className="flex items-center gap-3 min-w-0">
-          {avatarSrc ? (
-            <img
-              src={avatarSrc}
-              alt={firstName}
-              className="w-10 h-10 rounded-full object-cover border shrink-0"
-              style={{ borderColor: 'var(--hs-border)' }}
-            />
-          ) : (
+    <div className="space-y-8">
+      {/* ── Split Cockpit: Sticky Left Profile Rail (3 cols) + Right Command Center (9 cols) ── */}
+      <section className="grid lg:grid-cols-12 gap-5 items-start">
+        {/* LEFT STICKY PROFILE CARD */}
+        <aside className="lg:col-span-3 lg:sticky lg:top-[124px]">
+          <div className="rounded-3xl border bg-white shadow-md overflow-hidden" style={{ borderColor: 'var(--hs-border)' }}>
+            {/* Top Geometric Accent Banner */}
             <div
-              className="w-10 h-10 rounded-full flex items-center justify-center text-white font-bold text-sm shrink-0"
-              style={{ background: `linear-gradient(135deg, ${skinMeta.primary}, ${skinMeta.ai})` }}
+              className="h-24 relative"
+              style={{ background: 'linear-gradient(135deg, #0F172A 0%, #1E40AF 58%, #0EA5E9 100%)' }}
             >
-              {(user?.full_name || 'C').slice(0, 2).toUpperCase()}
+              <div className="absolute inset-0 opacity-15" style={{ backgroundImage: 'radial-gradient(#fff 1px, transparent 1px)', backgroundSize: '12px 12px' }} />
+              <span className="absolute top-3 right-3 inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[9.5px] font-bold bg-emerald-400/25 border border-emerald-300/40 text-emerald-50 backdrop-blur-sm">
+                <span className="w-1.5 h-1.5 rounded-full bg-emerald-300 animate-pulse" /> Active
+              </span>
+            </div>
+
+            {/* Avatar overlapping banner */}
+            <div className="px-5 pb-5 -mt-10 relative">
+              <div className="flex flex-col items-center text-center">
+                <div className="relative">
+                  {avatarSrc ? (
+                    <img src={avatarSrc} alt={firstName} className="w-20 h-20 rounded-2xl object-cover border-4 border-white shadow-lg" />
+                  ) : (
+                    <div className="w-20 h-20 rounded-2xl border-4 border-white shadow-lg bg-gradient-to-br from-indigo-600 to-sky-500 text-white font-extrabold text-2xl flex items-center justify-center">
+                      {(user?.full_name || 'C').slice(0, 2).toUpperCase()}
+                    </div>
+                  )}
+                  <span className="absolute -bottom-1 -right-1 w-6 h-6 rounded-full bg-emerald-500 border-2 border-white flex items-center justify-center shadow">
+                    <CheckCircle2 className="w-3.5 h-3.5 text-white" />
+                  </span>
+                </div>
+
+                <h2 className="text-base font-extrabold mt-3 leading-tight" style={{ color: '#0F172A' }}>
+                  {user?.full_name || 'Candidate'}
+                </h2>
+                <p className="text-[11px] mt-1 line-clamp-2" style={{ color: 'var(--hs-muted)' }}>
+                  {profile?.current_designation || profile?.headline || 'Job Seeker'}
+                </p>
+                {profile?.city && (
+                  <div className="text-[10.5px] font-semibold inline-flex items-center gap-1 mt-1 text-slate-500">
+                    <MapPin className="w-3 h-3" /> {profile.city}
+                  </div>
+                )}
+
+                {panId && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      navigator.clipboard?.writeText(panId);
+                      toast(`Platform PAN ID ${panId} copied!`, 'success');
+                    }}
+                    title="Your unique HireSphere Platform Candidate PAN ID (click to copy)"
+                    className="mt-2 inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 text-indigo-700 text-[10.5px] font-extrabold font-mono-num tracking-wide transition"
+                  >
+                    <ShieldCheck className="w-3 h-3 shrink-0" />
+                    <span className="text-[9px] uppercase font-sans font-bold text-indigo-500">PAN</span>
+                    <span>{panId}</span>
+                    <Copy className="w-2.5 h-2.5 opacity-65 shrink-0" />
+                  </button>
+                )}
+
+                {/* Compact Dual Strength Indicator */}
+                <div className="w-full mt-4 p-3 rounded-2xl bg-slate-50 border flex items-center justify-between gap-3" style={{ borderColor: 'var(--hs-border)' }}>
+                  <RadialGauge value={completionPct} size={58} stroke={6} color="#2563EB" label="%" />
+                  <div className="text-left flex-1 min-w-0 space-y-1">
+                    <div className="text-[11px] font-extrabold text-slate-900">Profile Strength</div>
+                    <div className="text-[10.5px] font-mono-num text-slate-600">Resume: <strong>{resumeScore}/100</strong></div>
+                    <div className="text-[9.5px] font-bold text-emerald-700 inline-flex items-center gap-0.5">
+                      <ShieldCheck className="w-3 h-3" /> 15-min Visibility SLA
+                    </div>
+                  </div>
+                </div>
+
+                {/* Action buttons */}
+                <div className="grid grid-cols-2 gap-2 w-full mt-3">
+                  <button
+                    type="button"
+                    onClick={() => nav('/profile')}
+                    className="px-3 py-2 rounded-xl text-[11px] font-extrabold bg-slate-900 hover:bg-slate-800 text-white transition"
+                  >
+                    Edit Profile
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => nav('/resumes')}
+                    className="px-3 py-2 rounded-xl text-[11px] font-bold border hover:bg-slate-50 transition inline-flex items-center justify-center gap-1"
+                    style={{ borderColor: 'var(--hs-border)', color: '#0F172A' }}
+                  >
+                    <FileText className="w-3 h-3" /> Resumes
+                  </button>
+                </div>
+              </div>
+
+              {/* Compact Quick Launcher */}
+              <div className="mt-4 pt-4 border-t space-y-1.5" style={{ borderColor: 'var(--hs-border)' }}>
+                {sideLinks.map((sl) => (
+                  <button
+                    key={sl.to}
+                    type="button"
+                    onClick={() => nav(sl.to)}
+                    className="w-full px-2.5 py-2 rounded-xl flex items-center justify-between gap-2 text-xs font-bold hover:bg-slate-100/80 transition group"
+                    style={{ color: '#0F172A' }}
+                  >
+                    <span className="inline-flex items-center gap-2 min-w-0">
+                      <span className="w-7 h-7 rounded-lg flex items-center justify-center shrink-0 transition-transform group-hover:scale-105" style={{ backgroundColor: sl.bg, color: sl.color }}>
+                        {sl.icon}
+                      </span>
+                      <span className="truncate">{sl.label}</span>
+                    </span>
+                    {sl.count !== null && (
+                      <span className="font-mono-num text-[10px] font-extrabold px-2 py-0.5 rounded-full" style={{ backgroundColor: sl.bg, color: sl.color }}>
+                        {sl.count}
+                      </span>
+                    )}
+                  </button>
+                ))}
+              </div>
+            </div>
+          </div>
+        </aside>
+
+        {/* RIGHT COMMAND COCKPIT */}
+        <div className="lg:col-span-9 space-y-5">
+          {/* Top Greeting Bar */}
+          <div
+            className="rounded-3xl border bg-white px-6 py-4 shadow-sm flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+            style={{ borderColor: 'var(--hs-border)' }}
+          >
+            <div>
+              <div className="text-[10.5px] font-extrabold uppercase tracking-wider text-blue-700">
+                Career Cockpit · Free Forever
+              </div>
+              <h1 className="text-2xl sm:text-3xl font-extrabold tracking-tight" style={{ color: '#0F172A' }}>
+                {getGreeting()}, {firstName}
+              </h1>
+              <p className="text-xs mt-0.5" style={{ color: 'var(--hs-muted)' }}>
+                You have <strong className="text-slate-900">{recs.length}</strong> matched role(s), <strong className="text-slate-900">{upcomingInterviews.length}</strong> upcoming interview(s), and <strong className="text-slate-900">{lifecycleReqs.length}</strong> active Request ID(s).
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => document.getElementById('dash-listings')?.scrollIntoView({ behavior: 'smooth' })}
+              className="inline-flex items-center gap-1.5 px-5 py-2.5 rounded-2xl text-xs font-extrabold text-white shadow-md hover:scale-[1.02] transition shrink-0"
+              style={{ background: 'linear-gradient(135deg, #F97316, #EA580C)' }}
+            >
+              <Briefcase className="w-4 h-4" /> Explore Roles <ArrowRight className="w-3.5 h-3.5" />
+            </button>
+          </div>
+
+          {/* 4 Vibrant Pill-Bordered KPI Tiles */}
+          {dashQ.isLoading ? (
+            <div className="grid grid-cols-2 md:grid-cols-4 gap-3.5"><SkeletonCard /><SkeletonCard /><SkeletonCard /><SkeletonCard /></div>
+          ) : (
+            <div className="grid grid-cols-2 md:grid-cols-4 gap-3.5">
+              {kpis.map((k) => (
+                <button
+                  key={k.label}
+                  type="button"
+                  onClick={() => nav(k.to)}
+                  className="rounded-2xl border p-4 text-left transition-all hover:-translate-y-1 hover:shadow-lg group"
+                  style={{ backgroundColor: k.bg, borderColor: k.border }}
+                >
+                  <div className="flex items-center justify-between">
+                    <span className="w-9 h-9 rounded-xl bg-white shadow-sm flex items-center justify-center transition-transform group-hover:scale-110" style={{ color: k.color }}>
+                      {k.icon}
+                    </span>
+                    <ArrowUpRight className="w-4 h-4 opacity-0 group-hover:opacity-100 transition" style={{ color: k.color }} />
+                  </div>
+                  <div className="mt-3 text-2xl font-extrabold font-mono-num" style={{ color: '#0F172A' }}>{k.value}</div>
+                  <div className="text-xs font-extrabold" style={{ color: '#0F172A' }}>{k.label}</div>
+                  <div className="text-[10.5px] font-semibold mt-0.5" style={{ color: k.color }}>{k.sub}</div>
+                </button>
+              ))}
             </div>
           )}
-          <div className="min-w-0">
-            <h1 className="text-lg sm:text-xl font-bold tracking-tight truncate" style={{ color: 'var(--hs-ink)' }}>
-              {getGreeting()}, {firstName}
-            </h1>
-            <p className="text-[11.5px] truncate" style={{ color: 'var(--hs-muted)' }}>
-              {profile?.current_designation || profile?.headline || 'Job Seeker'}
-              {profile?.city ? ` · ${profile.city}` : ''}
-              {' · '}
-              {recs.length} matches
-            </p>
-          </div>
-        </div>
 
-        <div className="flex items-center gap-2 flex-wrap">
-          {viewSwitcher}
-          <button
-            type="button"
-            onClick={() => nav('/profile')}
-            className="hidden sm:inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-[11.5px] font-semibold border transition hover:opacity-80"
-            style={{ backgroundColor: 'var(--hs-surface-solid)', borderColor: 'var(--hs-border)', color: 'var(--hs-ink)' }}
-          >
-            <User className="w-3.5 h-3.5" /> Profile
-          </button>
-          <Button size="sm" variant="saffron" onClick={() => nav('/jobs')}>
-            <Briefcase className="w-3.5 h-3.5" /> Browse Jobs
-          </Button>
-        </div>
-      </header>
-
-      {/* === 4 Distinct KPI / Summary View Designs === */}
-      {dashQ.isLoading ? (
-        <div className="grid grid-cols-2 lg:grid-cols-4 gap-3.5">
-          <SkeletonCard /><SkeletonCard /><SkeletonCard /><SkeletonCard />
-        </div>
-      ) : viewMode === 'bento' ? (
-        /* VIEW 1: Sleek Asymmetric Apple / Linear Bento */
-        <section className="grid md:grid-cols-12 gap-3.5">
-          {/* Featured dark/accent Resume Score tile */}
-          <button
-            type="button"
-            onClick={() => nav('/resumes')}
-            className="md:col-span-5 rounded-2xl p-5 text-left text-white relative overflow-hidden flex items-center justify-between gap-4 transition hover:shadow-lg group"
-            style={{
-              background: `linear-gradient(135deg, #0F172A 0%, ${skinMeta.primary} 135%)`,
-            }}
-          >
-            <div className="space-y-1.5 relative z-10 min-w-0">
-              <div className="text-[10.5px] font-bold uppercase tracking-widest text-white/65">
-                Career Readiness
-              </div>
-              <div className="text-3xl font-extrabold font-mono-num tracking-tight">
-                {resumeScore}<span className="text-base font-semibold text-white/70">/100</span>
-              </div>
-              <div className="text-xs text-white/80">
-                Profile {completionPct}% complete · {d?.pending_assessments ?? 0} assessment(s) due
-              </div>
-              <div className="inline-flex items-center gap-1 text-[11px] font-bold text-white/95 pt-1 group-hover:underline">
-                Open Resume Studio <ArrowRight className="w-3 h-3" />
-              </div>
-            </div>
-            <div className="relative z-10 shrink-0">
-              <RadialGauge value={resumeScore} size={76} stroke={7} color="#FFFFFF" label="Score" />
-            </div>
-          </button>
-
-          {/* 3 Clean Stacked Hairline Stat Tiles */}
-          <div className="md:col-span-7 grid sm:grid-cols-3 gap-3.5">
-            {stats.slice(0, 3).map((s) => (
-              <button
-                key={s.label}
-                type="button"
-                onClick={() => nav(s.to)}
-                className="rounded-2xl border p-4 text-left flex flex-col justify-between gap-3 transition hover:border-[var(--hs-saffron)] hover:shadow-sm group"
-                style={{ backgroundColor: 'var(--hs-surface-solid)', borderColor: 'var(--hs-border)' }}
-              >
-                <div className="flex items-center justify-between">
-                  <span className="text-[11px] font-semibold" style={{ color: 'var(--hs-muted)' }}>{s.label}</span>
-                  <span style={{ color: s.color }}>{s.icon}</span>
-                </div>
-                <div>
-                  <div className="text-3xl font-extrabold font-mono-num tracking-tight leading-none" style={{ color: 'var(--hs-ink)' }}>
-                    {s.value}
-                  </div>
-                  <div className="text-[11px] mt-1.5 flex items-center justify-between" style={{ color: 'var(--hs-muted)' }}>
-                    <span>{s.note}</span>
-                    <ChevronRight className="w-3.5 h-3.5 opacity-0 group-hover:opacity-100 transition" />
-                  </div>
-                </div>
-              </button>
-            ))}
-          </div>
-        </section>
-      ) : viewMode === 'compact' ? (
-        /* VIEW 2: Ultra-Minimal Single Status Ribbon (Notion / GitHub style) */
-        <section
-          className="rounded-xl border px-4 py-3 flex flex-wrap items-center justify-between gap-4"
-          style={{ backgroundColor: 'var(--hs-surface-solid)', borderColor: 'var(--hs-border)' }}
-        >
-          <div className="flex flex-wrap items-center gap-x-6 gap-y-2.5">
-            {stats.map((s, i) => (
-              <React.Fragment key={s.label}>
-                <button
-                  type="button"
-                  onClick={() => nav(s.to)}
-                  className="inline-flex items-baseline gap-2 group hover:opacity-80 transition"
-                >
-                  <span className="font-mono-num text-xl font-extrabold" style={{ color: s.color }}>
-                    {s.value}
-                  </span>
-                  <span className="text-xs font-semibold" style={{ color: 'var(--hs-ink)' }}>
-                    {s.label}
-                  </span>
-                  <span className="text-[11px] hidden sm:inline" style={{ color: 'var(--hs-muted)' }}>
-                    ({s.note})
-                  </span>
-                </button>
-                {i < stats.length - 1 && (
-                  <span className="hidden md:inline-block h-5 w-px" style={{ backgroundColor: 'var(--hs-border)' }} />
-                )}
-              </React.Fragment>
-            ))}
-          </div>
-          <Link
-            to="/resumes"
-            className="text-xs font-semibold inline-flex items-center gap-1 hover:underline"
-            style={{ color: 'var(--hs-saffron)' }}
-          >
-            Resume Studio <ArrowUpRight className="w-3.5 h-3.5" />
-          </Link>
-        </section>
-      ) : viewMode === 'tiles' ? (
-        /* VIEW 3: Architectural Numbered Soft-Wash Tiles */
-        <section className="grid grid-cols-2 lg:grid-cols-4 gap-3.5">
-          {stats.map((s) => (
-            <button
-              key={s.label}
-              type="button"
-              onClick={() => nav(s.to)}
-              className="rounded-2xl border p-4 text-left flex flex-col justify-between gap-4 relative overflow-hidden transition hover:-translate-y-0.5 hover:shadow-md group"
-              style={{
-                background: `linear-gradient(155deg, var(--hs-surface-solid) 45%, ${s.tint} 100%)`,
-                borderColor: 'var(--hs-border)',
-              }}
-            >
+          {/* Dual Analytical Row: Application Progress (5) + Request IDs & Onboarding (7) */}
+          <div className="grid md:grid-cols-12 gap-4 items-stretch">
+            {/* Application Progress */}
+            <section className="md:col-span-5 rounded-3xl border bg-white p-5 shadow-sm space-y-4" style={{ borderColor: 'var(--hs-border)' }}>
               <div className="flex items-center justify-between">
-                <span className="font-mono-num text-[10px] font-bold tracking-widest" style={{ color: s.color }}>
-                  {s.idx}
-                </span>
-                <span className="text-[11px] font-semibold" style={{ color: 'var(--hs-muted)' }}>
-                  {s.note}
-                </span>
-              </div>
-              <div>
-                <div className="text-3xl font-extrabold font-mono-num tracking-tight leading-none" style={{ color: 'var(--hs-ink)' }}>
-                  {s.value}
+                <div className="flex items-center gap-2">
+                  <TrendingUp className="w-4 h-4 text-orange-600" />
+                  <h2 className="text-sm font-extrabold" style={{ color: '#0F172A' }}>Application Progress</h2>
                 </div>
-                <div className="mt-2 pt-2 border-t flex items-center justify-between text-xs font-semibold" style={{ borderColor: 'var(--hs-border)', color: 'var(--hs-ink)' }}>
-                  <span>{s.label}</span>
-                  <ArrowRight className="w-3.5 h-3.5 transition-transform group-hover:translate-x-0.5" style={{ color: s.color }} />
-                </div>
+                <Link to="/applications" className="text-[11px] font-bold text-orange-600 hover:underline">View all →</Link>
               </div>
-            </button>
-          ))}
-        </section>
-      ) : (
-        /* VIEW 4: Executive Solid Dark Metric Band */
-        <section
-          className="rounded-2xl px-5 py-4 text-white grid grid-cols-2 lg:grid-cols-4 gap-4 divide-y lg:divide-y-0 lg:divide-x divide-white/15"
-          style={{ background: `linear-gradient(120deg, #0F172A 0%, #1E293B 100%)` }}
-        >
-          {stats.map((s) => (
-            <button
-              key={s.label}
-              type="button"
-              onClick={() => nav(s.to)}
-              className="text-left lg:px-4 first:lg:pl-0 last:lg:pr-0 pt-2 lg:pt-0 first:pt-0 hover:opacity-85 transition space-y-1"
-            >
-              <div className="text-[10.5px] font-semibold uppercase tracking-wider text-white/60 flex items-center gap-1.5">
-                {s.icon}
-                {s.label}
+              <div className="grid grid-cols-2 gap-2.5">
+                {funnelRows.map((row) => {
+                  const pct = totalApps > 0 ? Math.round((row.count / funnelMax) * 100) : 0;
+                  return (
+                    <div key={row.label} className="rounded-2xl p-3 space-y-1.5" style={{ backgroundColor: row.bg }}>
+                      <div className="text-[10.5px] font-bold text-slate-600">{row.label}</div>
+                      <div className="flex items-baseline justify-between">
+                        <span className="text-2xl font-extrabold font-mono-num" style={{ color: '#0F172A' }}>{row.count}</span>
+                        <span className="text-[10px] font-bold font-mono-num" style={{ color: row.color }}>{pct}%</span>
+                      </div>
+                      <div className="h-1.5 rounded-full bg-white/90 overflow-hidden">
+                        <div className="h-full rounded-full transition-all duration-500" style={{ width: `${row.count > 0 ? Math.max(10, pct) : 0}%`, backgroundColor: row.color }} />
+                      </div>
+                    </div>
+                  );
+                })}
               </div>
-              <div className="flex items-baseline justify-between gap-2">
-                <span className="text-3xl font-extrabold font-mono-num tracking-tight">{s.value}</span>
-                <span className="text-[11px] text-white/65">{s.note}</span>
-              </div>
-            </button>
-          ))}
-        </section>
-      )}
+            </section>
 
-      {/* Main Balanced Workspace Grid */}
-      <div className="grid lg:grid-cols-12 gap-5 items-start">
-        {/* Left Main Feed (8 cols) */}
-        <div className="lg:col-span-8 space-y-5">
-          <section
-            className="rounded-2xl border overflow-hidden"
-            style={{ backgroundColor: 'var(--hs-surface-solid)', borderColor: 'var(--hs-border)' }}
-          >
-            <div
-              className="px-5 py-3.5 border-b flex items-center justify-between gap-3"
-              style={{ borderColor: 'var(--hs-border)' }}
-            >
-              <div className="flex items-center gap-2">
-                <h2 className="text-sm font-bold" style={{ color: 'var(--hs-ink)' }}>Recommended Roles</h2>
-                <span
-                  className="text-[10.5px] font-bold font-mono-num px-2 py-0.5 rounded-full"
-                  style={{ backgroundColor: 'var(--hs-surface-alt)', color: 'var(--hs-muted)' }}
-                >
-                  {recs.length}
-                </span>
+            {/* Request IDs, Onboarding & Interviews */}
+            <section className="md:col-span-7 rounded-3xl border bg-white p-5 shadow-sm flex flex-col justify-between gap-4" style={{ borderColor: 'var(--hs-border)' }}>
+              <div className="space-y-3">
+                <div className="flex items-center justify-between">
+                  <div className="flex items-center gap-2">
+                    <ShieldCheck className="w-4 h-4 text-indigo-600" />
+                    <h2 className="text-sm font-extrabold" style={{ color: '#0F172A' }}>
+                      {hasOfferOrOnboarding ? 'Offers, Employee ID & BGV' : 'Active Applications & Request IDs'}
+                    </h2>
+                  </div>
+                  <Link to={hasOfferOrOnboarding ? '/onboarding' : '/applications'} className="text-[11px] font-bold text-indigo-700 hover:underline">
+                    {hasOfferOrOnboarding ? 'Open Onboarding →' : 'View Applications →'}
+                  </Link>
+                </div>
+
+                {(hasOfferOrOnboarding ? onboardingReqs : lifecycleReqs).length === 0 ? (
+                  <div className="p-4 rounded-2xl border border-dashed text-xs text-slate-500" style={{ borderColor: 'var(--hs-border)' }}>
+                    No active Recruitment Request IDs yet. Apply to roles below — offers, Employee ID, and onboarding documents appear automatically once an offer is released.
+                  </div>
+                ) : (
+                  <div className="space-y-2">
+                    {(hasOfferOrOnboarding ? onboardingReqs : lifecycleReqs).slice(0, 2).map((lr) => (
+                      <button
+                        key={lr.id}
+                        type="button"
+                        onClick={() => nav(hasOfferOrOnboarding ? '/onboarding' : '/applications')}
+                        className="w-full text-left p-3.5 rounded-2xl border bg-gradient-to-r from-slate-50 to-indigo-50/40 hover:border-indigo-400 hover:shadow-sm transition flex items-center justify-between gap-3"
+                        style={{ borderColor: '#E2E8F0' }}
+                      >
+                        <div className="min-w-0 space-y-0.5">
+                          <div className="flex items-center gap-2 flex-wrap">
+                            <span className="font-mono-num text-[11px] font-extrabold text-indigo-800">{lr.recruitment_request_id}</span>
+                            {hasOfferOrOnboarding && lr.employee_id && <Badge tone="jade">{lr.employee_id}</Badge>}
+                            {hasOfferOrOnboarding && lr.documents_locked && <Badge tone="indigo"><Lock className="w-2.5 h-2.5" /> Locked</Badge>}
+                          </div>
+                          <div className="text-xs font-extrabold truncate text-slate-900">{lr.job_title} · <span className="font-semibold text-slate-500">{lr.company_name}</span></div>
+                        </div>
+                        <Badge tone={lr.status === 'Offer Confirmed' ? 'jade' : 'saffron'}>{lr.status}</Badge>
+                      </button>
+                    ))}
+                  </div>
+                )}
               </div>
-              <Link
-                to="/recommended"
-                className="inline-flex items-center gap-1 text-xs font-semibold hover:underline"
-                style={{ color: 'var(--hs-saffron)' }}
-              >
-                See all <ArrowRight className="w-3.5 h-3.5" />
+
+              {/* Next interview / Trending Skills strip */}
+              <div className="pt-3 border-t flex flex-col sm:flex-row sm:items-center justify-between gap-2" style={{ borderColor: 'var(--hs-border)' }}>
+                {upcomingInterviews[0] ? (
+                  <div className="text-[11px] font-semibold text-slate-700 inline-flex items-center gap-2 truncate">
+                    <Calendar className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                    <span className="truncate">Next: <strong>{upcomingInterviews[0].title}</strong> ({new Date(upcomingInterviews[0].scheduled_at).toLocaleDateString('en-IN', { day: '2-digit', month: 'short' })})</span>
+                  </div>
+                ) : (
+                  <div className="flex items-center gap-1.5 flex-wrap">
+                    <span className="text-[10px] font-extrabold uppercase tracking-wider text-slate-400">Add skills:</span>
+                    {(d?.recommended_skills || []).slice(0, 3).map((sk: string) => (
+                      <Link key={sk} to="/profile" className="text-[10.5px] font-bold px-2 py-0.5 rounded-full bg-orange-50 text-orange-700 hover:bg-orange-100">
+                        + {sk}
+                      </Link>
+                    ))}
+                  </div>
+                )}
+                <Link to="/interviews" className="text-[11px] font-bold text-emerald-700 hover:underline shrink-0">Interviews →</Link>
+              </div>
+            </section>
+          </div>
+
+          {/* 3-Column Top Role Matches Showcase */}
+          <section className="space-y-3">
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <Sparkles className="w-4 h-4 text-indigo-600" />
+                <h2 className="text-base font-extrabold" style={{ color: '#0F172A' }}>Top Matched Roles ({recs.length})</h2>
+              </div>
+              <Link to="/recommended" className="text-xs font-bold text-indigo-700 hover:underline inline-flex items-center gap-1">
+                View all matches <ArrowRight className="w-3.5 h-3.5" />
               </Link>
             </div>
-
             {recQ.isLoading ? (
-              <div className="p-5"><SkeletonCard rows={4} /></div>
-            ) : recs.length === 0 ? (
-              <div className="px-5 py-10 text-center text-xs" style={{ color: 'var(--hs-muted)' }}>
-                No role matches yet. Add skills in your profile to unlock personalized matches.
-              </div>
+              <div className="grid md:grid-cols-3 gap-4"><SkeletonCard /><SkeletonCard /><SkeletonCard /></div>
             ) : (
-              <div className="divide-y" style={{ borderColor: 'var(--hs-border)' }}>
-                {recs.slice(0, 5).map((job: any) => (
+              <div className="grid md:grid-cols-3 gap-4">
+                {recs.slice(0, 3).map((job: any) => (
                   <button
                     key={job.id}
                     type="button"
                     onClick={() => nav(`/jobs?highlight=${job.id}`)}
-                    className="w-full px-5 py-3.5 text-left flex items-center justify-between gap-4 transition hover:bg-black/[0.02] group"
+                    className="group rounded-2xl border bg-white overflow-hidden text-left shadow-sm transition-all hover:-translate-y-1 hover:shadow-xl flex flex-col justify-between"
                     style={{ borderColor: 'var(--hs-border)' }}
                   >
-                    <div className="flex items-center gap-3.5 min-w-0">
-                      <CompanyLogo
-                        name={job.company_name}
-                        logoUrl={resolveAsset(job.company_logo_url) || undefined}
-                        color={job.company_brand_color}
-                        size={40}
-                      />
-                      <div className="min-w-0 space-y-1">
-                        <div className="flex items-center gap-2">
-                          <span className="text-[13.5px] font-bold truncate" style={{ color: 'var(--hs-ink)' }}>
-                            {job.title}
+                    <div className="h-1.5 w-full" style={{ backgroundColor: job.company_brand_color || '#2563EB' }} />
+                    <div className="p-4 space-y-3 flex-1 flex flex-col justify-between">
+                      <div className="space-y-2">
+                        <div className="flex items-start justify-between gap-2">
+                          <CompanyLogo name={job.company_name} logoUrl={resolveAsset(job.company_logo_url) || undefined} color={job.company_brand_color} size={42} />
+                          <span className="font-mono-num text-[10.5px] font-extrabold px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800">
+                            {job.compatibility?.score ?? 0}% fit
                           </span>
-                          {job.company_verified && (
-                            <CheckCircle2 className="w-3.5 h-3.5 shrink-0" style={{ color: 'var(--hs-jade)' }} />
-                          )}
                         </div>
-                        <div className="text-[11.5px] truncate" style={{ color: 'var(--hs-muted)' }}>
-                          {job.company_name} · {job.city} · <span className="capitalize">{job.work_mode}</span>
-                          {(job.salary_min || job.salary_max) && (
-                            <> · <span className="font-semibold" style={{ color: 'var(--hs-ink)' }}>{formatSalary(job.salary_min, job.salary_max, job.currency)}</span></>
-                          )}
-                        </div>
-                        {(job.skills || []).length > 0 && (
-                          <div className="flex items-center gap-1 flex-wrap pt-0.5">
-                            {job.skills.slice(0, 3).map((sk: string) => (
-                              <span
-                                key={sk}
-                                className="text-[10px] font-medium px-1.5 py-0.5 rounded-md"
-                                style={{ backgroundColor: 'var(--hs-surface-alt)', color: 'var(--hs-muted)' }}
-                              >
-                                {sk}
-                              </span>
-                            ))}
+                        <div>
+                          <h3 className="font-extrabold text-sm leading-snug line-clamp-1 group-hover:text-blue-700 transition" style={{ color: '#0F172A' }}>{job.title}</h3>
+                          <div className="text-[11px] flex items-center gap-1 mt-0.5" style={{ color: 'var(--hs-muted)' }}>
+                            <span className="font-semibold text-slate-700 truncate">{job.company_name}</span>
+                            {job.company_verified && <CheckCircle2 className="w-3 h-3 text-emerald-600 shrink-0" />}
                           </div>
-                        )}
+                          <div className="text-[10.5px] mt-1 inline-flex items-center gap-1 text-slate-500">
+                            <MapPin className="w-3 h-3" /> {job.city} · <span className="capitalize">{job.work_mode}</span>
+                          </div>
+                        </div>
                       </div>
-                    </div>
-
-                    <div className="flex items-center gap-2.5 shrink-0">
-                      <span
-                        className="text-[11px] font-bold font-mono-num px-2.5 py-1 rounded-full"
-                        style={{ backgroundColor: 'var(--hs-jade-soft)', color: 'var(--hs-jade)' }}
-                      >
-                        {job.compatibility?.score ?? 0}% fit
-                      </span>
-                      <ChevronRight className="w-4 h-4 transition-transform group-hover:translate-x-0.5" style={{ color: 'var(--hs-muted)' }} />
+                      <div className="pt-2.5 border-t flex items-center justify-between" style={{ borderColor: 'var(--hs-border)' }}>
+                        <span className="text-xs font-extrabold font-mono-num text-slate-900">
+                          {(job.salary_min || job.salary_max) ? formatSalary(job.salary_min, job.salary_max, job.currency) : 'Competitive'}
+                        </span>
+                        <span className="text-[11px] font-extrabold text-orange-600 inline-flex items-center gap-0.5">
+                          Apply <ArrowUpRight className="w-3.5 h-3.5" />
+                        </span>
+                      </div>
                     </div>
                   </button>
                 ))}
               </div>
             )}
           </section>
-
-          <section
-            className="rounded-2xl border p-5 space-y-4"
-            style={{ backgroundColor: 'var(--hs-surface-solid)', borderColor: 'var(--hs-border)' }}
-          >
-            <div className="flex items-center justify-between gap-2">
-              <div>
-                <h2 className="text-sm font-bold" style={{ color: 'var(--hs-ink)' }}>Application Progress</h2>
-                <p className="text-[11px]" style={{ color: 'var(--hs-muted)' }}>Live breakdown across every hiring stage</p>
-              </div>
-              <Link to="/applications" className="text-xs font-semibold hover:underline" style={{ color: 'var(--hs-saffron)' }}>
-                Track all →
-              </Link>
-            </div>
-            <div className="space-y-3">
-              {funnelRows.map((row) => {
-                const pct = totalApps > 0 ? Math.round((row.count / funnelMax) * 100) : 0;
-                return (
-                  <div key={row.label} className="grid grid-cols-12 items-center gap-3 text-xs">
-                    <span className="col-span-3 sm:col-span-2 font-medium truncate" style={{ color: 'var(--hs-muted)' }}>
-                      {row.label}
-                    </span>
-                    <div className="col-span-7 sm:col-span-8 h-2.5 rounded-full overflow-hidden" style={{ backgroundColor: 'var(--hs-surface-alt)' }}>
-                      <div
-                        className="h-full rounded-full transition-all duration-500"
-                        style={{ width: `${row.count > 0 ? Math.max(8, pct) : 0}%`, backgroundColor: row.color }}
-                      />
-                    </div>
-                    <span className="col-span-2 text-right font-mono-num font-bold" style={{ color: 'var(--hs-ink)' }}>
-                      {row.count}
-                    </span>
-                  </div>
-                );
-              })}
-            </div>
-          </section>
         </div>
+      </section>
 
-        {/* Right Neat Rail (4 cols) */}
-        <div className="lg:col-span-4 space-y-5">
-          <section
-            className="rounded-2xl border overflow-hidden"
-            style={{ backgroundColor: 'var(--hs-surface-solid)', borderColor: 'var(--hs-border)' }}
-          >
-            <div className="px-4 py-3 border-b" style={{ borderColor: 'var(--hs-border)' }}>
-              <h3 className="text-sm font-bold" style={{ color: 'var(--hs-ink)' }}>Quick Access</h3>
-            </div>
-            <div className="divide-y" style={{ borderColor: 'var(--hs-border)' }}>
-              {quickLinks.map((q) => (
-                <button
-                  key={q.to}
-                  type="button"
-                  onClick={() => nav(q.to)}
-                  className="w-full px-4 py-3 flex items-center justify-between gap-3 text-left transition hover:bg-black/[0.02] group"
-                  style={{ borderColor: 'var(--hs-border)' }}
-                >
-                  <div className="flex items-center gap-3 min-w-0">
-                    <span
-                      className="w-8 h-8 rounded-lg flex items-center justify-center shrink-0"
-                      style={{ backgroundColor: 'var(--hs-surface-alt)', color: 'var(--hs-ink)' }}
-                    >
-                      {q.icon}
-                    </span>
-                    <div className="min-w-0">
-                      <div className="text-xs font-bold truncate" style={{ color: 'var(--hs-ink)' }}>{q.label}</div>
-                      <div className="text-[10.5px] truncate" style={{ color: 'var(--hs-muted)' }}>{q.sub}</div>
-                    </div>
-                  </div>
-                  <div className="flex items-center gap-1.5 shrink-0">
-                    {q.count !== null && (
-                      <span
-                        className="font-mono-num text-[10.5px] font-bold px-2 py-0.5 rounded-full"
-                        style={{ backgroundColor: 'var(--hs-surface-alt)', color: 'var(--hs-ink)' }}
-                      >
-                        {q.count}
-                      </span>
-                    )}
-                    <ChevronRight className="w-3.5 h-3.5 group-hover:translate-x-0.5 transition-transform" style={{ color: 'var(--hs-muted)' }} />
-                  </div>
-                </button>
-              ))}
-            </div>
-          </section>
-
-          <section
-            className="rounded-2xl border p-4 space-y-3"
-            style={{ backgroundColor: 'var(--hs-surface-solid)', borderColor: 'var(--hs-border)' }}
-          >
-            <div className="flex items-center justify-between gap-2">
-              <h3 className="text-sm font-bold" style={{ color: 'var(--hs-ink)' }}>Upcoming Interviews</h3>
-              <Link to="/interviews" className="text-[11px] font-semibold hover:underline" style={{ color: 'var(--hs-saffron)' }}>
-                View all
-              </Link>
-            </div>
-            {upcomingInterviews.length === 0 ? (
-              <p className="text-xs py-1" style={{ color: 'var(--hs-muted)' }}>
-                No interviews scheduled yet.
-              </p>
-            ) : (
-              <div className="space-y-2">
-                {upcomingInterviews.slice(0, 3).map((iv: any) => (
-                  <div
-                    key={iv.id}
-                    className="p-2.5 rounded-xl border space-y-0.5"
-                    style={{ borderColor: 'var(--hs-border)', backgroundColor: 'var(--hs-surface-alt)' }}
-                  >
-                    <div className="text-xs font-bold truncate" style={{ color: 'var(--hs-ink)' }}>{iv.title}</div>
-                    <div className="text-[10.5px] truncate" style={{ color: 'var(--hs-muted)' }}>
-                      {iv.company_name} · {new Date(iv.scheduled_at).toLocaleString('en-IN', { dateStyle: 'medium', timeStyle: 'short' })}
-                    </div>
-                    {iv.meeting_link && (
-                      <a
-                        href={iv.meeting_link}
-                        target="_blank"
-                        rel="noreferrer"
-                        className="text-[10.5px] font-semibold inline-flex items-center gap-1 hover:underline pt-0.5"
-                        style={{ color: 'var(--hs-saffron)' }}
-                      >
-                        Join meeting <ArrowUpRight className="w-3 h-3" />
-                      </a>
-                    )}
-                  </div>
-                ))}
-              </div>
-            )}
-
-            {(d?.recommended_skills || []).length > 0 && (
-              <div className="pt-3 border-t space-y-2" style={{ borderColor: 'var(--hs-border)' }}>
-                <div className="text-[11px] font-semibold" style={{ color: 'var(--hs-muted)' }}>
-                  Trending Skills to Add
-                </div>
-                <div className="flex flex-wrap gap-1.5">
-                  {d.recommended_skills.slice(0, 6).map((sk: string) => (
-                    <Link
-                      key={sk}
-                      to="/profile"
-                      className="text-[10.5px] font-medium px-2 py-0.5 rounded-full border hover:border-[var(--hs-saffron)] transition"
-                      style={{ borderColor: 'var(--hs-border)', color: 'var(--hs-ink)' }}
-                    >
-                      + {sk}
-                    </Link>
-                  ))}
-                </div>
-              </div>
-            )}
-          </section>
-        </div>
-      </div>
+      {/* ── Marketplace Explorer Sections directly below Application Progress grid ── */}
+      <MarketplaceExplorerSections />
     </div>
   );
 };

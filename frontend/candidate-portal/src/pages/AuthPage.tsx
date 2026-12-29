@@ -119,18 +119,35 @@ export const AuthPage: React.FC = () => {
             {mode === 'login' && (
               <div className="mt-5 pt-4 border-t" style={{ borderColor: 'var(--hs-border)' }}>
                 <div className="text-[11px] font-semibold uppercase tracking-wider mb-2" style={{ color: 'var(--hs-muted)' }}>
-                  Demo Seed Account (Development)
+                  Demo Seed Accounts (Development)
                 </div>
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  className="w-full justify-between"
-                  onClick={() => { setEmail('candidate@hiresphere.in'); setPassword('HireSphere@2026!'); }}
-                >
-                  <span>candidate@hiresphere.in</span>
-                  <span style={{ color: 'var(--hs-saffron)' }}>Fill</span>
-                </Button>
+                <div className="space-y-2">
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    className="w-full justify-between"
+                    onClick={() => { setEmail('candidate@hiresphere.in'); setPassword('HireSphere@2026!'); }}
+                  >
+                    <span className="truncate text-left">candidate@hiresphere.in</span>
+                    <span className="shrink-0 ml-2" style={{ color: 'var(--hs-saffron)' }}>Fill</span>
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    className="w-full justify-between h-auto py-2"
+                    onClick={() => { setEmail('aarvik.sunkarpally@hiresphere.in'); setPassword('HireSphere@2026!'); }}
+                  >
+                    <span className="flex flex-col items-start text-left min-w-0">
+                      <span className="truncate font-bold">aarvik.sunkarpally@hiresphere.in</span>
+                      <span className="text-[10px] font-normal truncate" style={{ color: 'var(--hs-muted)' }}>
+                        Aarvik Siddesh Sunkarpally · QA Automation
+                      </span>
+                    </span>
+                    <span className="shrink-0 ml-2" style={{ color: 'var(--hs-saffron)' }}>Fill</span>
+                  </Button>
+                </div>
               </div>
             )}
 

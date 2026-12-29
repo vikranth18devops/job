@@ -1,4 +1,4 @@
-"""Default 10-page MNC-standard Offer Letter Template (incl. Annexure A & Annexure B)."""
+"""Default 12-page MNC-standard Offer Letter Template (incl. Annexures A, B, C & D)."""
 from __future__ import annotations
 
 from app.core.types import new_uuid
@@ -16,8 +16,8 @@ def build_default_mnc_template(company_name: str, company_code: str = "CMP", cit
     """Return a complete, realistic 10-page MNC Offer Letter pack template."""
     return {
         "id": new_uuid(),
-        "name": "MNC Standard 10-Page Offer Pack",
-        "description": "Comprehensive 10-page enterprise offer letter covering appointment conditions, IP/NDA, POSH, DPDP security, Annexure A (Terms & Conditions), and Annexure B (Salary Breakup).",
+        "name": "MNC Standard 12-Page Offer Pack",
+        "description": "Comprehensive 12-page enterprise offer & appointment letter pack covering appointment conditions, IP/NDA, POSH, DPDP security, Annexure A (Terms & Conditions), Annexure B (Salary Breakup), Annexure C (Benefits & Perks), and Annexure D (BGV Consent & Signatures).",
         "is_default": True,
         "version": "v2.0",
         "default_ctc_annual": 1800000,
@@ -216,11 +216,186 @@ def build_default_mnc_template(company_name: str, company_code: str = "CMP", cit
                 "title": "Annexure B — Detailed Salary Breakup & Acceptance",
                 "content": (
                     "ANNEXURE B — COMPENSATION BREAKUP (INR)\n\n"
-                    "Below is the detailed annualized and monthly compensation structure corresponding to your Total Cost to Company (CTC) of {{ctc_annual}}. Statutory contributions, taxes, and variable payouts are governed by the rules described in Section 4 of this Offer Pack.\n\n"
-                    "Note: The exact live INR breakup table (Basic, HRA, Special Allowance, Performance Variable, Employer PF) is automatically computed from your assigned CTC and rendered directly beneath this section.\n\n"
-                    "FORMAL ACCEPTANCE & DECLARATION\n"
-                    "I, {{candidate_name}}, confirm that I have carefully read, understood, and accepted all 10 pages of this Offer Pack including MNC Employment Conditions, Annexure A (Terms & Conditions), and Annexure B (Salary Breakup). I declare that all information shared with {{company_name}} is true and accurate to the best of my knowledge, and I agree to join on {{joining_date}}."
+                    "Below is the detailed annualized and monthly compensation structure corresponding to your Total Cost to Company (CTC) of {{ctc_annual}}.\n"
+                    "• Fixed Annual CTC: {{fixed_ctc}}\n"
+                    "• Variable / Performance Pay: {{variable_pay}}\n"
+                    "• One-Time Joining / Sign-On Bonus: {{joining_bonus}}\n\n"
+                    "Statutory contributions, taxes, and variable payouts are governed by the rules described in Section 4 of this Offer Pack.\n\n"
+                    "Note: The exact live INR breakup table (Basic, HRA, Special Allowance, Performance Variable, Employer PF) is automatically computed from your assigned CTC and rendered directly beneath this section."
+                ),
+            },
+            {
+                "page_number": 11,
+                "section_code": "ANNEXURE_C",
+                "title": "Annexure C — Benefits, Perks, Insurance & Allowances",
+                "content": (
+                    "ANNEXURE C — TOTAL REWARDS, BENEFITS & PERKS SCHEDULE\n\n"
+                    "In addition to your annual cash compensation of {{ctc_annual}}, {{company_name}} provides the following agreed benefits and allowances tailored to your offer:\n\n"
+                    "11.1 Agreed Offer-Specific Benefits & Perks\n"
+                    "{{benefits}}\n\n"
+                    "11.2 Statutory & Core MNC Benefits\n"
+                    "• Employees' Provident Fund (EPF): Statutory employer and employee contributions as applicable under the Employees' Provident Funds and Miscellaneous Provisions Act, 1952.\n"
+                    "• Gratuity: Eligible upon completion of 5 years of continuous service under the Payment of Gratuity Act, 1972.\n"
+                    "• Group Medical Coverage: Cashless hospitalization coverage for Employee, Spouse, and dependent children.\n"
+                    "• Group Term Life & Accidental Cover: Company-funded protection active from Day 1 of employment.\n"
+                    "• Annual Preventive Health Checkup & Mental Wellness / EAP Access.\n\n"
+                    "11.3 Additional Employment Terms & Notes\n"
+                    "{{employment_terms}}"
+                ),
+            },
+            {
+                "page_number": 12,
+                "section_code": "ANNEXURE_D",
+                "title": "Annexure D — BGV Consent, Asset Undertaking & Signatures",
+                "content": (
+                    "ANNEXURE D — BACKGROUND VERIFICATION CONSENT, ASSET UNDERTAKING & FINAL ACCEPTANCE\n\n"
+                    "12.1 Background Verification (BGV) Authorization\n"
+                    "I hereby authorize {{company_name}} and its accredited Background Verification partners to verify my identity, residential address, educational credentials, prior employment records, professional references, and legally permitted criminal/global sanctions records. I understand that initial verification reports are due within 2–3 business days and final verification reports within 30–45 days from initiation.\n\n"
+                    "12.2 Document Integrity & Lock Policy\n"
+                    "I confirm that all onboarding documents submitted through the Candidate Portal are genuine, unaltered, and legally valid. I acknowledge that submitted documents are locked post-submission for audit integrity and may only be modified upon HR-authorized controlled resubmission.\n\n"
+                    "12.3 IT Asset & Security Undertaking\n"
+                    "I undertake to safeguard all Company laptops, security keys, software licenses, and client data assigned to me, and to return all assets in good working order on or before my last working day.\n\n"
+                    "12.4 Formal Acceptance & Declaration\n"
+                    "I, {{candidate_name}}, confirm that I have carefully read, understood, and accepted all pages of this Offer & Appointment Pack for the position of {{job_title}} at {{work_location}}. I declare that all information shared with {{company_name}} is true and accurate to the best of my knowledge, and I agree to join on {{joining_date}}."
                 ),
             },
         ],
     }
+
+
+def build_default_mnc_template_suite(company_name: str, company_code: str = "CMP", city: str = "Bengaluru") -> list[dict]:
+    """Return 5 distinct enterprise-grade 12-page MNC Offer Pack template designs."""
+    from copy import deepcopy
+
+    base = build_default_mnc_template(company_name, company_code, city)
+    base["design_key"] = "corporate_navy"
+    base["design_label"] = "Corporate Navy"
+    base["accent_color"] = "#0F172A"
+    base["secondary_color"] = "#2563EB"
+    base["header_badge"] = "STANDARD MNC PACK"
+
+    def _clone_design(
+        *,
+        design_key: str,
+        design_label: str,
+        name: str,
+        description: str,
+        accent_color: str,
+        secondary_color: str,
+        header_badge: str,
+        default_ctc: int,
+        probation: int,
+        notice: int,
+        signatory: str,
+        breakup: list[dict],
+        cover_note: str,
+    ) -> dict:
+        t = deepcopy(base)
+        t["id"] = new_uuid()
+        t["design_key"] = design_key
+        t["design_label"] = design_label
+        t["name"] = name
+        t["description"] = description
+        t["is_default"] = False
+        t["version"] = "v2.0"
+        t["accent_color"] = accent_color
+        t["secondary_color"] = secondary_color
+        t["header_badge"] = header_badge
+        t["default_ctc_annual"] = default_ctc
+        t["default_probation_months"] = probation
+        t["default_notice_period_days"] = notice
+        t["signatory_name"] = signatory
+        t["salary_breakup_pcts"] = breakup
+        t["pages"][0]["content"] = cover_note + "\n\n" + t["pages"][0]["content"]
+        return t
+
+    executive = _clone_design(
+        design_key="executive_gold",
+        design_label="Midnight & Gold",
+        name="Executive Leadership Offer Pack",
+        description="Designed for VP, Director & Principal roles with executive governance, ESOP vesting summary, signing bonus & board-ready layout.",
+        accent_color="#1E1B4B",
+        secondary_color="#B45309",
+        header_badge="EXECUTIVE EDITION",
+        default_ctc=4500000,
+        probation=3,
+        notice=90,
+        signatory="Chief Executive Officer & CHRO",
+        breakup=[
+            {"component": "Basic Salary", "pct": 38, "taxable": True, "notes": "Executive fixed base"},
+            {"component": "House Rent Allowance (HRA)", "pct": 19, "taxable": True, "notes": "Sec 10(13A) eligible"},
+            {"component": "Executive Special Allowance", "pct": 20, "taxable": True, "notes": "Flexible allowance basket"},
+            {"component": "Long-Term Incentive / Variable", "pct": 18, "taxable": True, "notes": "Annual leadership KPI payout"},
+            {"component": "Employer PF & Retiral", "pct": 5, "taxable": False, "notes": "Statutory EPF & retiral"},
+        ],
+        cover_note="EXECUTIVE APPOINTMENT — CONFIDENTIAL BOARD EDITION",
+    )
+
+    startup = _clone_design(
+        design_key="tech_indigo",
+        design_label="Electric Indigo",
+        name="Tech Startup Modern Offer Pack",
+        description="Built for Engineering, Product & QA Automation roles featuring hybrid flexibility, learning stipend & fast-track 3-month confirmation.",
+        accent_color="#312E81",
+        secondary_color="#4F46E5",
+        header_badge="TECH MODERN PACK",
+        default_ctc=2400000,
+        probation=3,
+        notice=60,
+        signatory="VP — Engineering & People Ops",
+        breakup=[
+            {"component": "Basic Salary", "pct": 42, "taxable": True, "notes": "Monthly fixed pay"},
+            {"component": "House Rent Allowance (HRA)", "pct": 21, "taxable": True, "notes": "Metro/non-metro HRA"},
+            {"component": "Tech & Flexible Allowance", "pct": 22, "taxable": True, "notes": "Broadband, learning & wellness"},
+            {"component": "Annual Performance Bonus", "pct": 10, "taxable": True, "notes": "Bi-annual sprint & OKR bonus"},
+            {"component": "Employer PF Contribution", "pct": 5, "taxable": False, "notes": "Statutory EPF"},
+        ],
+        cover_note="PRODUCT & ENGINEERING TALENT OFFER — MODERN EDITION",
+    )
+
+    remote = _clone_design(
+        design_key="global_teal",
+        design_label="Global Teal",
+        name="Global Remote (EOR) Offer Pack",
+        description="Tailored for remote-first and cross-border hires with home-office setup allowance, async collaboration norms & DPDP/GDPR clauses.",
+        accent_color="#134E4A",
+        secondary_color="#0D9488",
+        header_badge="GLOBAL REMOTE PACK",
+        default_ctc=2800000,
+        probation=6,
+        notice=60,
+        signatory="Global Mobility & HR Director",
+        breakup=[
+            {"component": "Basic Salary", "pct": 40, "taxable": True, "notes": "Base compensation"},
+            {"component": "House Rent / Workspace Allowance", "pct": 20, "taxable": True, "notes": "Home office & HRA"},
+            {"component": "Remote Connectivity & Stipend", "pct": 25, "taxable": True, "notes": "Internet, co-working & gear"},
+            {"component": "Annual Results Bonus", "pct": 10, "taxable": True, "notes": "Outcome-based payout"},
+            {"component": "Statutory Social Security / PF", "pct": 5, "taxable": False, "notes": "Employer statutory share"},
+        ],
+        cover_note="GLOBAL DISTRIBUTED WORKFORCE OFFER — REMOTE-FIRST EDITION",
+    )
+
+    campus = _clone_design(
+        design_key="campus_saffron",
+        design_label="Warm Saffron",
+        name="Campus & Early-Career Offer Pack",
+        description="Crafted for graduates, interns-to-FTE & associate hires highlighting onboarding bootcamp, mentorship & certification sponsorships.",
+        accent_color="#7C2D12",
+        secondary_color="#EA580C",
+        header_badge="EARLY CAREER PACK",
+        default_ctc=900000,
+        probation=6,
+        notice=30,
+        signatory="Head — Early Careers & Campus Hiring",
+        breakup=[
+            {"component": "Basic Salary", "pct": 45, "taxable": True, "notes": "Fixed monthly salary"},
+            {"component": "House Rent Allowance (HRA)", "pct": 20, "taxable": True, "notes": "Eligible for tax exemption"},
+            {"component": "Training & Skill Allowance", "pct": 20, "taxable": True, "notes": "Certifications & learning"},
+            {"component": "Joining / Year-1 Retention Bonus", "pct": 10, "taxable": True, "notes": "Paid on completion of 12 months"},
+            {"component": "Employer PF Contribution", "pct": 5, "taxable": False, "notes": "Statutory EPF"},
+        ],
+        cover_note="WELCOME TO THE GRADUATE & EARLY-CAREER ACCELERATOR PROGRAM",
+    )
+
+    return [base, executive, startup, remote, campus]
+

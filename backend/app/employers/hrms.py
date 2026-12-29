@@ -286,6 +286,7 @@ def _build_employees(db: Session, company: Company) -> list[dict]:
             "full_name": u.full_name,
             "email": u.email,
             "mobile": u.mobile,
+            "avatar_url": u.avatar_url,
             "role_code": m.role_code,
             "title": m.title or m.role_code.replace("_", " ").title(),
             "department_id": m.department_id,
@@ -2026,3 +2027,594 @@ def create_announcement(payload: AnnouncementCreateIn, auth: AuthContext = Depen
     _set_json(db, _announcements_key(cid), items, "hrms", f"HRMS announcements for {cid}")
     db.commit()
     return ok(build_company_hrms(db, cid), "Announcement posted.")
+
+
+# ── Job Requisition Requests & Multi-Level Approval (Employee HRMS Only) ──────
+
+def _job_reqs_key(cid: str) -> str:
+    return f"hrms_job_reqs:{cid}"
+
+
+def _job_req_role_info(title: str | None, role_code: str | None) -> tuple[int, str, bool]:
+    """Return (level, label, is_final_approver) for Job Requisition eligibility.
+
+    Eligible to raise: VP, Sr Director, Director, Sr Manager, Manager.
+    Final approvers: HR / Owner / Admin / VP.
+    """
+    t = (title or "").lower()
+    rc = (role_code or "").lower()
+    if rc in ("employer_owner", "master_super_admin", "platform_admin", "company_admin"):
+        return (6, "Executive / Owner", True)
+    if "vice president" in t or t.startswith("vp") or " vp" in t or "ceo" in t or "cto" in t or "chief" in t:
+        return (5, "VP", True)
+    if "sr director" in t or "senior director" in t or "sr. director" in t:
+        return (4, "Sr Director", False)
+    if "director" in t:
+        return (3, "Director", False)
+    if "sr manager" in t or "senior manager" in t or "sr. manager" in t:
+        return (2, "Sr Manager", False)
+    if "manager" in t and "lead" not in t:
+        return (1, "Manager", False)
+    is_hr = rc in ("hr_manager", "hr_executive", "recruiter", "ta_director") or "hr " in t or "human resource" in t
+    if is_hr:
+        return (0, "HR / TA Approver", True)
+    return (0, "Employee", False)
+
+
+class JobRequisitionCreateIn(BaseModel):
+    title: str = Field(..., min_length=3, max_length=160)
+    department: str = Field(default="Engineering", max_length=120)
+    city: str = Field(default="Hyderabad", max_length=100)
+    country: str = Field(default="India", max_length=80)
+    work_mode: str = Field(default="hybrid")  # remote | hybrid | onsite
+    employment_type: str = Field(default="full_time")
+    openings: int = Field(default=1, ge=1, le=50)
+    min_experience: float = Field(default=2, ge=0, le=30)
+    max_experience: float = Field(default=6, ge=0, le=40)
+    salary_min: Optional[int] = None
+    salary_max: Optional[int] = None
+    currency: str = Field(default="INR")
+    skills: list[str] = Field(default_factory=list)
+    urgency: str = Field(default="normal")  # normal | high | critical
+    target_start_date: Optional[str] = None
+    justification: str = Field(..., min_length=8, max_length=1200)
+    description: Optional[str] = None
+
+
+class JobRequisitionDecisionIn(BaseModel):
+    action: str  # approve | reject
+    remarks: str = Field(default="", max_length=600)
+    department: Optional[str] = Field(default=None, max_length=120)
+    hr_manager_id: Optional[str] = None
+    hr_manager_name: Optional[str] = None
+
+
+class JobRequisitionAssignRecruiterIn(BaseModel):
+    recruiter_id: str
+    recruiter_name: Optional[str] = None
+    notes: str = Field(default="", max_length=400)
+
+
+def _ensure_seeded_job_reqs(db: Session, company: Company, employees: list[dict]) -> list[dict]:
+    items = _get_json(db, _job_reqs_key(company.id), None)
+    if isinstance(items, list):
+        return items
+    code = (company.company_code or "CMP").upper()
+    mgr = next((e for e in employees if _job_req_role_info(e.get("title"), e.get("role_code"))[0] >= 1), None)
+    req_name = mgr["full_name"] if mgr else "Vikram Rao"
+    req_title = mgr["title"] if mgr else "Senior Manager - Engineering"
+    req_id = mgr["user_id"] if mgr else ""
+    now_iso = datetime.now(timezone.utc).isoformat()
+    seeded = [
+        {
+            "id": f"jr_{uuid.uuid4().hex[:8]}",
+            "req_code": f"JR-{code}-2026-0001",
+            "title": "Senior Automation Architect (Playwright & CI)",
+            "department": "Engineering",
+            "city": company.city or "Hyderabad",
+            "country": company.country or "India",
+            "work_mode": "hybrid",
+            "employment_type": "full_time",
+            "openings": 2,
+            "min_experience": 5,
+            "max_experience": 9,
+            "salary_min": 2200000,
+            "salary_max": 3400000,
+            "currency": "INR",
+            "skills": ["Playwright", "TypeScript", "API Testing", "CI/CD"],
+            "urgency": "high",
+            "target_start_date": (date.today() + timedelta(days=30)).isoformat(),
+            "justification": "Q1 enterprise release requires dedicated Playwright E2E and API contract automation leadership.",
+            "description": "Lead end-to-end automation architecture across web, API, and cloud CI pipelines.",
+            "requested_by_id": req_id,
+            "requested_by_name": req_name,
+            "requested_by_title": req_title,
+            "requested_by_level": "Sr Manager",
+            "status": "pending_approval",
+            "current_stage_index": 0,
+            "approval_chain": [
+                {"stage": 1, "label": "Director / VP Approval", "role_hint": "VP / Director", "status": "pending", "decided_by": None, "decided_at": None, "remarks": ""},
+                {"stage": 2, "label": "HR / TA Final Approval & Auto-Post", "role_hint": "HR / Owner", "status": "pending", "decided_by": None, "decided_at": None, "remarks": ""},
+            ],
+            "posted_job_id": None,
+            "posted_job_title": None,
+            "created_at": now_iso,
+            "updated_at": now_iso,
+        },
+        {
+            "id": f"jr_{uuid.uuid4().hex[:8]}",
+            "req_code": f"JR-{code}-2026-0002",
+            "title": "Staff Backend Engineer (Python / FastAPI)",
+            "department": "Product Engineering",
+            "city": "Bengaluru",
+            "country": "India",
+            "work_mode": "hybrid",
+            "employment_type": "full_time",
+            "openings": 1,
+            "min_experience": 6,
+            "max_experience": 11,
+            "salary_min": 2800000,
+            "salary_max": 4200000,
+            "currency": "INR",
+            "skills": ["Python", "FastAPI", "PostgreSQL", "Kubernetes"],
+            "urgency": "critical",
+            "target_start_date": (date.today() + timedelta(days=15)).isoformat(),
+            "justification": "Backfill and scale multi-tenant API throughput for enterprise ATS customers.",
+            "description": "Own high-availability FastAPI services, SQL tuning, and distributed async workers.",
+            "requested_by_id": req_id,
+            "requested_by_name": req_name,
+            "requested_by_title": req_title,
+            "requested_by_level": "VP",
+            "status": "approved_posted",
+            "current_stage_index": 2,
+            "approval_chain": [
+                {"stage": 1, "label": "Director / VP Approval", "role_hint": "VP / Director", "status": "approved", "decided_by": "Priya Menon", "decided_at": now_iso, "remarks": "Approved against FY26 headcount plan."},
+                {"stage": 2, "label": "HR / TA Final Approval & Auto-Post", "role_hint": "HR / Owner", "status": "approved", "decided_by": "KalaVeda HR Owner", "decided_at": now_iso, "remarks": "Final approval granted & published to Job Postings."},
+            ],
+            "posted_job_id": None,
+            "posted_job_title": "Staff Backend Engineer (Python / FastAPI)",
+            "created_at": now_iso,
+            "updated_at": now_iso,
+        },
+    ]
+    _set_json(db, _job_reqs_key(company.id), seeded, "hrms", f"HRMS job requisitions for {company.id}")
+    db.commit()
+    return seeded
+
+
+@hrms_router.get("/job-requisitions")
+def list_job_requisitions(
+    auth: AuthContext = Depends(get_current_auth),
+    db: Session = Depends(get_db),
+):
+    cid = _require_company_id(auth)
+    company = db.query(Company).filter_by(id=cid).first()
+    employees = _build_employees(db, company)
+    me_emp = next((e for e in employees if e["user_id"] == auth.user.id), None)
+    my_title = me_emp.get("title") if me_emp else ""
+    my_role = me_emp.get("role_code") if me_emp else (auth.roles[0] if auth.roles else "")
+    level, label, is_final = _job_req_role_info(my_title, my_role)
+    can_raise = level >= 1 or any(r in ("employer_owner", "master_super_admin", "platform_admin", "hr_manager") for r in (auth.roles or []))
+    is_final_approver = is_final or any(r in ("employer_owner", "master_super_admin", "platform_admin", "hr_manager", "ta_director") for r in (auth.roles or []))
+
+    items = _ensure_seeded_job_reqs(db, company, employees)
+    from app.models import Department
+    dept_names = sorted({
+        d.name for d in db.query(Department).filter_by(company_id=cid).all() if d.name
+    } | {"Engineering", "Product Engineering", "DevOps / Cloud", "Quality Assurance", "Human Resources", "Finance", "Sales", "Operations"})
+    hr_managers = [
+        {"user_id": e["user_id"], "full_name": e["full_name"], "title": e.get("title") or "", "role_code": e.get("role_code") or ""}
+        for e in employees
+        if (e.get("role_code") or "").lower() in ("hr_manager", "employer_owner", "employer_admin", "ta_director")
+        or "hr" in (e.get("title") or "").lower()
+    ]
+    recruiters = [
+        {"user_id": e["user_id"], "full_name": e["full_name"], "title": e.get("title") or "", "role_code": e.get("role_code") or ""}
+        for e in employees
+        if (e.get("role_code") or "").lower() in ("recruiter", "hr_manager", "ta_director", "hr_executive")
+        or "recruiter" in (e.get("title") or "").lower()
+        or "talent" in (e.get("title") or "").lower()
+    ]
+    if not recruiters:
+        recruiters = list(hr_managers)
+    stats = {
+        "total": len(items),
+        "pending": sum(1 for x in items if x["status"] == "pending_approval"),
+        "approved_posted": sum(1 for x in items if x["status"] == "approved_posted"),
+        "rejected": sum(1 for x in items if x["status"] == "rejected"),
+    }
+    return ok({
+        "company_name": company.name,
+        "can_raise": can_raise,
+        "my_level": level,
+        "my_level_label": label,
+        "my_title": my_title or label,
+        "is_final_approver": is_final_approver,
+        "departments": dept_names,
+        "hr_managers": hr_managers,
+        "recruiters": recruiters,
+        "stats": stats,
+        "items": items,
+    })
+
+
+@hrms_router.post("/job-requisitions", status_code=201)
+def create_job_requisition(
+    payload: JobRequisitionCreateIn,
+    auth: AuthContext = Depends(get_current_auth),
+    db: Session = Depends(get_db),
+):
+    cid = _require_company_id(auth)
+    company = db.query(Company).filter_by(id=cid).first()
+    employees = _build_employees(db, company)
+    me_emp = next((e for e in employees if e["user_id"] == auth.user.id), None)
+    my_title = me_emp.get("title") if me_emp else ""
+    my_role = me_emp.get("role_code") if me_emp else (auth.roles[0] if auth.roles else "")
+    level, label, _ = _job_req_role_info(my_title, my_role)
+    if level < 1 and not any(r in ("employer_owner", "master_super_admin", "platform_admin", "hr_manager") for r in (auth.roles or [])):
+        raise AppError(
+            "Only VP, Sr Director, Director, Sr Manager, and Manager roles can raise a new job requisition request.",
+            403,
+            "JOB_REQ_ROLE_DENIED",
+        )
+
+    items = list(_ensure_seeded_job_reqs(db, company, employees))
+    code = (company.company_code or "CMP").upper()
+    seq = len(items) + 1
+    now_iso = datetime.now(timezone.utc).isoformat()
+    chain = (
+        [
+            {"stage": 1, "label": "VP / Sr Director Sign-Off", "role_hint": "VP / Sr Director", "status": "pending", "decided_by": None, "decided_at": None, "remarks": ""},
+            {"stage": 2, "label": "HR / TA Final Approval & Auto-Post", "role_hint": "HR / Owner", "status": "pending", "decided_by": None, "decided_at": None, "remarks": ""},
+        ]
+        if level >= 3
+        else [
+            {"stage": 1, "label": "Director / VP Approval", "role_hint": "Director / VP", "status": "pending", "decided_by": None, "decided_at": None, "remarks": ""},
+            {"stage": 2, "label": "HR / TA Final Approval & Auto-Post", "role_hint": "HR / Owner", "status": "pending", "decided_by": None, "decided_at": None, "remarks": ""},
+        ]
+    )
+    entry = {
+        "id": f"jr_{uuid.uuid4().hex[:8]}",
+        "req_code": f"JR-{code}-{date.today().year}-{seq:04d}",
+        "title": payload.title.strip(),
+        "department": payload.department.strip(),
+        "city": payload.city.strip(),
+        "country": payload.country.strip(),
+        "work_mode": payload.work_mode,
+        "employment_type": payload.employment_type,
+        "openings": payload.openings,
+        "min_experience": payload.min_experience,
+        "max_experience": payload.max_experience,
+        "salary_min": payload.salary_min,
+        "salary_max": payload.salary_max,
+        "currency": payload.currency,
+        "skills": [s.strip() for s in payload.skills if s and s.strip()],
+        "urgency": payload.urgency,
+        "target_start_date": payload.target_start_date,
+        "justification": payload.justification.strip(),
+        "description": (payload.description or payload.justification).strip(),
+        "requested_by_id": auth.user.id,
+        "requested_by_name": auth.user.full_name,
+        "requested_by_title": my_title or label,
+        "requested_by_level": label,
+        "status": "pending_approval",
+        "current_stage_index": 0,
+        "approval_chain": chain,
+        "posted_job_id": None,
+        "posted_job_title": None,
+        "created_at": now_iso,
+        "updated_at": now_iso,
+    }
+    items.insert(0, entry)
+    _set_json(db, _job_reqs_key(cid), items, "hrms", f"HRMS job requisitions for {cid}")
+    db.commit()
+    return ok(entry, f"Job requisition {entry['req_code']} submitted for approval.")
+
+
+@hrms_router.post("/job-requisitions/{req_id}/decision")
+def decide_job_requisition(
+    req_id: str,
+    payload: JobRequisitionDecisionIn,
+    auth: AuthContext = Depends(get_current_auth),
+    db: Session = Depends(get_db),
+):
+    cid = _require_company_id(auth)
+    company = db.query(Company).filter_by(id=cid).first()
+    employees = _build_employees(db, company)
+    me_emp = next((e for e in employees if e["user_id"] == auth.user.id), None)
+    my_title = me_emp.get("title") if me_emp else ""
+    my_role = me_emp.get("role_code") if me_emp else (auth.roles[0] if auth.roles else "")
+    level, _, is_final = _job_req_role_info(my_title, my_role)
+    is_final_approver = is_final or any(r in ("employer_owner", "master_super_admin", "platform_admin", "hr_manager", "ta_director") for r in (auth.roles or []))
+
+    if level < 3 and not is_final_approver:
+        raise AppError("Only Director, VP, HR, or Admin approvers can approve or reject job requisitions.", 403, "APPROVER_ROLE_REQUIRED")
+
+    items = list(_ensure_seeded_job_reqs(db, company, employees))
+    req = next((x for x in items if x["id"] == req_id or x["req_code"] == req_id), None)
+    if not req:
+        raise AppError("Job requisition not found.", 404, "NOT_FOUND")
+    if req["status"] != "pending_approval":
+        raise AppError("This requisition has already been finalized.", 400, "ALREADY_DECIDED")
+
+    action = payload.action.lower()
+    if action not in ("approve", "reject"):
+        raise AppError("Invalid decision action. Use approve or reject.", 400, "INVALID_ACTION")
+
+    idx = int(req.get("current_stage_index") or 0)
+    chain = req.get("approval_chain") or []
+    now_iso = datetime.now(timezone.utc).isoformat()
+    if idx < len(chain):
+        chain[idx]["status"] = "approved" if action == "approve" else "rejected"
+        chain[idx]["decided_by"] = auth.user.full_name
+        chain[idx]["decided_at"] = now_iso
+        chain[idx]["remarks"] = (payload.remarks or "").strip()
+
+    if action == "reject":
+        req["status"] = "rejected"
+        req["updated_at"] = now_iso
+        _set_json(db, _job_reqs_key(cid), items, "hrms", f"HRMS job requisitions for {cid}")
+        db.commit()
+        return ok(req, f"Requisition {req['req_code']} rejected.")
+
+    # Advance approval chain; on final approval automatically create & publish a real Job!
+    if idx + 1 < len(chain):
+        req["current_stage_index"] = idx + 1
+        req["updated_at"] = now_iso
+        msg = f"Stage {idx + 1} approved. Forwarded to {chain[idx + 1]['label']}."
+    else:
+        chosen_dept = (payload.department or req.get("department") or "Engineering").strip()
+        hr_name = (payload.hr_manager_name or "").strip()
+        if payload.hr_manager_id and not hr_name:
+            hit = next((e for e in employees if e["user_id"] == payload.hr_manager_id), None)
+            hr_name = hit["full_name"] if hit else ""
+        if not payload.hr_manager_id and not hr_name:
+            raise AppError("Please select both Department and HR Manager before completing final approval.", 400, "HR_MANAGER_REQUIRED")
+
+        from app.models import Department, Job, JobSkill
+        dept_obj = db.query(Department).filter_by(company_id=cid, name=chosen_dept).first()
+        job = Job(
+            company_id=cid,
+            department_id=dept_obj.id if dept_obj else None,
+            hiring_manager_id=req.get("requested_by_id") or None,
+            created_by_id=auth.user.id,
+            reference_id=f"{req['req_code']}-{uuid.uuid4().hex[:4].upper()}",
+            title=req["title"],
+            department_name=chosen_dept,
+            description=req.get("description") or req.get("justification") or "",
+            responsibilities=req.get("justification") or "",
+            city=req.get("city") or company.city or "Hyderabad",
+            country=req.get("country") or company.country or "India",
+            work_mode=req.get("work_mode") or "hybrid",
+            employment_type=req.get("employment_type") or "full_time",
+            vacancies=int(req.get("openings") or 1),
+            min_experience=float(req.get("min_experience") or 0),
+            max_experience=float(req.get("max_experience") or 10),
+            salary_min=req.get("salary_min"),
+            salary_max=req.get("salary_max"),
+            currency=req.get("currency") or "INR",
+            status="published",
+            is_urgent=(req.get("urgency") == "critical"),
+            is_featured=True,
+            published_at=datetime.now(timezone.utc),
+        )
+        db.add(job)
+        db.flush()
+        for sk in (req.get("skills") or []):
+            db.add(JobSkill(job_id=job.id, name=sk, is_required=True))
+        req["department"] = chosen_dept
+        req["assigned_department"] = chosen_dept
+        req["assigned_hr_manager_id"] = payload.hr_manager_id
+        req["assigned_hr_manager_name"] = hr_name
+        req["recruiter_assignment_status"] = "pending_recruiter"
+        req["status"] = "approved_posted"
+        req["current_stage_index"] = len(chain)
+        req["posted_job_id"] = job.id
+        req["posted_job_title"] = job.title
+        req["updated_at"] = now_iso
+        msg = f"Final approval complete! Assigned to {hr_name} ({chosen_dept}) & Job '{job.title}' is LIVE. HR Manager can now assign a recruiter."
+
+    _set_json(db, _job_reqs_key(cid), items, "hrms", f"HRMS job requisitions for {cid}")
+    db.commit()
+    return ok(req, msg)
+
+
+@hrms_router.post("/job-requisitions/{req_id}/assign-recruiter")
+def assign_recruiter_to_job_req(
+    req_id: str,
+    payload: JobRequisitionAssignRecruiterIn,
+    auth: AuthContext = Depends(get_current_auth),
+    db: Session = Depends(get_db),
+):
+    cid = _require_company_id(auth)
+    company = db.query(Company).filter_by(id=cid).first()
+    employees = _build_employees(db, company)
+    me_emp = next((e for e in employees if e["user_id"] == auth.user.id), None)
+    my_role = (me_emp.get("role_code") if me_emp else (auth.roles[0] if auth.roles else "")).lower()
+    is_hr_or_admin = my_role in ("hr_manager", "employer_owner", "employer_admin", "ta_director", "master_super_admin", "platform_admin") or any(
+        r in ("hr_manager", "employer_owner", "employer_admin", "ta_director", "master_super_admin", "platform_admin") for r in (auth.roles or [])
+    )
+    if not is_hr_or_admin:
+        raise AppError("Only the HR Manager or Admin can assign a recruiter to an approved requisition.", 403, "HR_MANAGER_REQUIRED")
+
+    items = list(_ensure_seeded_job_reqs(db, company, employees))
+    req = next((x for x in items if x["id"] == req_id or x["req_code"] == req_id), None)
+    if not req:
+        raise AppError("Job requisition not found.", 404, "NOT_FOUND")
+    if req["status"] != "approved_posted":
+        raise AppError("Recruiter can only be assigned after final approval.", 400, "NOT_APPROVED_YET")
+
+    rec_emp = next((e for e in employees if e["user_id"] == payload.recruiter_id), None)
+    rec_name = (payload.recruiter_name or (rec_emp["full_name"] if rec_emp else "")).strip() or "Recruiter"
+    now_iso = datetime.now(timezone.utc).isoformat()
+    req["assigned_recruiter_id"] = payload.recruiter_id
+    req["assigned_recruiter_name"] = rec_name
+    req["recruiter_assigned_by"] = auth.user.full_name
+    req["recruiter_assigned_at"] = now_iso
+    req["recruiter_notes"] = payload.notes.strip()
+    req["recruiter_assignment_status"] = "assigned"
+    req["updated_at"] = now_iso
+    if req.get("posted_job_id"):
+        from app.models import Job
+        posted_job = db.query(Job).filter_by(id=req["posted_job_id"]).first()
+        if posted_job:
+            posted_job.recruiter_id = payload.recruiter_id
+    _set_json(db, _job_reqs_key(cid), items, "hrms", f"HRMS job requisitions for {cid}")
+    db.commit()
+    return ok(req, f"Recruiter {rec_name} assigned to {req['req_code']}.")
+
+
+# ── Employee Bank, PF, Tax & Emergency Details → Finance Team Verification Gate ──
+
+def _bank_pf_key(cid: str) -> str:
+    return f"hrms_bank_pf:{cid}"
+
+
+class BankPfDetailsIn(BaseModel):
+    account_holder_name: str = Field(..., min_length=2, max_length=140)
+    bank_name: str = Field(..., min_length=2, max_length=120)
+    account_number: str = Field(..., min_length=6, max_length=32)
+    confirm_account_number: str = Field(..., min_length=6, max_length=32)
+    ifsc_code: str = Field(..., min_length=6, max_length=20)
+    branch_name: str = Field(default="", max_length=120)
+    account_type: str = Field(default="salary")  # salary | savings
+    uan_number: str = Field(default="", max_length=20)
+    pf_number: str = Field(default="", max_length=40)
+    previous_pf_member_id: str = Field(default="", max_length=40)
+    vpf_pct: float = Field(default=0, ge=0, le=100)
+    esi_number: str = Field(default="", max_length=30)
+    pan_number: str = Field(..., min_length=8, max_length=16)
+    aadhaar_last4: str = Field(..., min_length=4, max_length=4)
+    tax_regime: str = Field(default="new")  # new | old
+    emergency_contact_name: str = Field(..., min_length=2, max_length=120)
+    emergency_contact_relation: str = Field(default="Family", max_length=60)
+    emergency_contact_phone: str = Field(..., min_length=7, max_length=20)
+    declaration_accepted: bool = Field(default=True)
+
+
+class BankPfVerifyIn(BaseModel):
+    action: str  # verify | request_correction
+    remarks: str = Field(default="", max_length=400)
+
+
+@hrms_router.get("/my-bank-pf")
+def get_my_bank_pf(auth: AuthContext = Depends(get_current_auth), db: Session = Depends(get_db)):
+    cid = _require_company_id(auth)
+    store = dict(_get_json(db, _bank_pf_key(cid), {}) or {})
+    rec = store.get(auth.user.id)
+    if not rec:
+        return ok({
+            "completed": False,
+            "status": "pending_submission",
+            "message": "Your salary payout is on hold until your Bank, PF & Tax details are submitted to Finance.",
+            "details": None,
+        })
+    return ok({
+        "completed": True,
+        "status": rec.get("status", "submitted_to_finance"),
+        "submitted_at": rec.get("submitted_at"),
+        "verified_at": rec.get("verified_at"),
+        "verified_by": rec.get("verified_by"),
+        "finance_remarks": rec.get("finance_remarks", ""),
+        "details": rec,
+    })
+
+
+@hrms_router.put("/my-bank-pf")
+def save_my_bank_pf(
+    payload: BankPfDetailsIn,
+    auth: AuthContext = Depends(get_current_auth),
+    db: Session = Depends(get_db),
+):
+    cid = _require_company_id(auth)
+    if payload.account_number.strip() != payload.confirm_account_number.strip():
+        raise AppError("Bank Account Number and Confirm Account Number do not match.", 400, "ACCOUNT_MISMATCH")
+    if not payload.declaration_accepted:
+        raise AppError("Please confirm the accuracy declaration before submitting to Finance.", 400, "DECLARATION_REQUIRED")
+
+    company = db.query(Company).filter_by(id=cid).first()
+    employees = _build_employees(db, company)
+    me_emp = next((e for e in employees if e["user_id"] == auth.user.id), None)
+    now_iso = datetime.now(timezone.utc).isoformat()
+    store = dict(_get_json(db, _bank_pf_key(cid), {}) or {})
+    entry = {
+        "user_id": auth.user.id,
+        "member_id": me_emp["member_id"] if me_emp else None,
+        "employee_code": me_emp["employee_code"] if me_emp else None,
+        "employee_name": auth.user.full_name,
+        "employee_email": auth.user.email,
+        "account_holder_name": payload.account_holder_name.strip(),
+        "bank_name": payload.bank_name.strip(),
+        "account_number": payload.account_number.strip(),
+        "account_masked": f"••••{payload.account_number.strip()[-4:]}",
+        "ifsc_code": payload.ifsc_code.strip().upper(),
+        "branch_name": payload.branch_name.strip(),
+        "account_type": payload.account_type,
+        "uan_number": payload.uan_number.strip(),
+        "pf_number": payload.pf_number.strip(),
+        "previous_pf_member_id": payload.previous_pf_member_id.strip(),
+        "vpf_pct": float(payload.vpf_pct or 0),
+        "esi_number": payload.esi_number.strip(),
+        "pan_number": payload.pan_number.strip().upper(),
+        "aadhaar_last4": payload.aadhaar_last4.strip(),
+        "tax_regime": payload.tax_regime,
+        "emergency_contact_name": payload.emergency_contact_name.strip(),
+        "emergency_contact_relation": payload.emergency_contact_relation.strip(),
+        "emergency_contact_phone": payload.emergency_contact_phone.strip(),
+        "status": "submitted_to_finance",
+        "submitted_at": now_iso,
+        "verified_at": None,
+        "verified_by": None,
+        "finance_remarks": "",
+    }
+    store[auth.user.id] = entry
+    _set_json(db, _bank_pf_key(cid), store, "hrms", f"HRMS bank & PF payout details for {cid}")
+    db.commit()
+    return ok({
+        "completed": True,
+        "status": "submitted_to_finance",
+        "submitted_at": now_iso,
+        "details": entry,
+    }, "Bank, PF & Tax details saved and sent to the Finance team for payroll verification.")
+
+
+@hrms_router.get("/bank-pf")
+def list_company_bank_pf(
+    auth: AuthContext = Depends(require_permission("company:view")),
+    db: Session = Depends(get_db),
+):
+    cid = _require_company_id(auth)
+    store = dict(_get_json(db, _bank_pf_key(cid), {}) or {})
+    return ok(list(store.values()))
+
+
+@hrms_router.post("/bank-pf/{user_id}/verify")
+def verify_employee_bank_pf(
+    user_id: str,
+    payload: BankPfVerifyIn,
+    auth: AuthContext = Depends(require_permission("company:team_manage")),
+    db: Session = Depends(get_db),
+):
+    cid = _require_company_id(auth)
+    store = dict(_get_json(db, _bank_pf_key(cid), {}) or {})
+    rec = store.get(user_id)
+    if not rec:
+        raise AppError("Employee Bank/PF submission not found.", 404, "NOT_FOUND")
+    now_iso = datetime.now(timezone.utc).isoformat()
+    if payload.action == "verify":
+        rec["status"] = "verified"
+        rec["verified_at"] = now_iso
+        rec["verified_by"] = auth.user.full_name
+        rec["finance_remarks"] = (payload.remarks or "Verified & activated for monthly payroll.").strip()
+        msg = f"Verified {rec['employee_name']}'s bank & PF details — payroll payout enabled."
+    elif payload.action == "request_correction":
+        rec["status"] = "correction_required"
+        rec["finance_remarks"] = (payload.remarks or "Please double-check IFSC/account details and resubmit.").strip()
+        msg = f"Correction requested from {rec['employee_name']}."
+    else:
+        raise AppError("Invalid action.", 400, "INVALID_ACTION")
+    store[user_id] = rec
+    _set_json(db, _bank_pf_key(cid), store, "hrms", f"HRMS bank & PF payout details for {cid}")
+    db.commit()
+    return ok(rec, msg)
+

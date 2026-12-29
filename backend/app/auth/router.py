@@ -10,6 +10,7 @@ from fastapi import APIRouter, Depends, Request
 from pydantic import BaseModel, EmailStr, Field
 from sqlalchemy.orm import Session
 
+from app.candidates.pan_id import ensure_candidate_pan_id, get_candidate_pan_id
 from app.core.company_code import generate_unique_company_code
 from app.core.config import settings
 from app.core.constants import ROLE_CANDIDATE, ROLE_EMPLOYER_OWNER, DEFAULT_ATS_STAGES
@@ -132,6 +133,8 @@ class DataDeletionIn(BaseModel):
 
 def _issue_session_tokens(db: Session, user: User, request: Request, company_id: str | None = None) -> dict:
     ctx = load_auth_context(db, user, company_id_hint=company_id)
+    # Automatically generate a unique Platform Candidate PAN ID on job seeker login
+    ensure_candidate_pan_id(db, user, ctx.roles)
     sid = new_uuid()
     refresh_raw = create_refresh_token(user.id, sid)
     sess = UserSession(
@@ -217,12 +220,18 @@ def _serialize_user(ctx: AuthContext, db: Session | None = None) -> dict:
                 "license_tier": license_tier,
                 "user_license_key": user_license_key,
             }
+    pan_id = (
+        get_candidate_pan_id(db, u.id)
+        if (db is not None and ((u.user_type or "").lower() == "candidate" or "candidate" in ctx.roles))
+        else None
+    )
     return {
         "id": u.id,
         "email": u.email,
         "mobile": u.mobile,
         "full_name": u.full_name,
         "avatar_url": u.avatar_url,
+        "pan_id": pan_id,
         "user_type": u.user_type,
         "roles": ctx.roles,
         "permissions": sorted(ctx.permissions),
@@ -427,6 +436,7 @@ def logout(auth: AuthContext = Depends(get_current_auth), db: Session = Depends(
 
 @router.get("/me")
 def me(auth: AuthContext = Depends(get_current_auth), db: Session = Depends(get_db)):
+    ensure_candidate_pan_id(db, auth.user, auth.roles, commit=True)
     return ok(_serialize_user(auth, db=db))
 
 

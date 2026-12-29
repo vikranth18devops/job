@@ -197,8 +197,8 @@ export const OfferTemplatesPage: React.FC = () => {
       .sheet-inner{position:relative;z-index:2;display:flex;flex-direction:column;min-height:242mm}
       .wm-layer{position:absolute;inset:0;z-index:1;pointer-events:none;display:grid;grid-template-columns:1fr 1fr;gap:58px 24px;place-items:center;transform:rotate(-28deg) scale(1.25);opacity:0.08}
       .wm-layer span{font-size:16px;font-weight:900;letter-spacing:0.14em;white-space:nowrap}
-      .hdr{display:flex;justify-content:space-between;align-items:flex-start;border-bottom:2px solid #0f172a;padding-bottom:8px;margin-bottom:16px}
-      .brand{font-size:18px;font-weight:900}.sub{font-size:11px;color:#475569}.pg{font-size:11px;font-weight:800;background:#f1f5f9;padding:4px 10px;border-radius:999px}
+      .hdr{display:flex;justify-content:space-between;align-items:flex-start;border-bottom:3px solid ${draft.accent_color || '#0f172a'};padding-bottom:8px;margin-bottom:16px}
+      .brand{font-size:18px;font-weight:900;color:${draft.accent_color || '#0f172a'}}.sub{font-size:11px;color:#475569}.pg{font-size:11px;font-weight:800;background:${draft.secondary_color || '#2563eb'};color:#fff;padding:4px 10px;border-radius:999px}
       h2{font-size:16px;margin:0 0 12px;color:#0f172a}
       pre.body{white-space:pre-wrap;font-family:inherit;font-size:12px;line-height:1.62;margin:0}
       table{width:100%;border-collapse:collapse;margin-top:16px;font-size:12px}
@@ -251,16 +251,16 @@ export const OfferTemplatesPage: React.FC = () => {
             Company Legal &amp; HR Studio
           </div>
           <h1 className="text-2xl font-extrabold tracking-tight" style={{ color: 'var(--hs-ink)' }}>
-            Templates — 10-Page MNC Offer Pack
+            Templates — 12-Page MNC Offer Pack
           </h1>
           <p className="text-xs mt-0.5" style={{ color: 'var(--hs-muted)' }}>
-            Maintain company-specific 10-page offer packs including MNC appointment conditions, NDA/IP, POSH, DPDP, Annexure A &amp; Annexure B.
+            Choose from {templates.length} MNC-standard template designs (Corporate Navy, Executive Gold, Tech Indigo, Global Remote Teal &amp; Early-Career Saffron) with Annexures A–D.
           </p>
         </div>
 
         <div className="flex items-center gap-2 flex-wrap">
           <Button size="sm" variant="outline" onClick={() => openFull10PagePrint(true)}>
-            <Printer className="w-3.5 h-3.5" /> Preview 10-Page (Watermarked)
+            <Printer className="w-3.5 h-3.5" /> Preview PDF (Watermarked)
           </Button>
           <Button size="sm" variant="outline" onClick={() => openFull10PagePrint(false)}>
             <FileText className="w-3.5 h-3.5" /> Clean Original PDF
@@ -270,6 +270,47 @@ export const OfferTemplatesPage: React.FC = () => {
           </Button>
         </div>
       </header>
+
+      {/* Interactive 5-Design Template Gallery Strip */}
+      <div className="grid sm:grid-cols-2 lg:grid-cols-5 gap-3">
+        {templates.map((t) => {
+          const isSel = t.id === draft?.id;
+          const accent = t.accent_color || '#0F172A';
+          const secondary = t.secondary_color || '#2563EB';
+          return (
+            <button
+              key={t.id}
+              type="button"
+              onClick={() => {
+                setSelectedId(t.id);
+                setDraft(JSON.parse(JSON.stringify(t)));
+                setActivePage(1);
+              }}
+              className={`rounded-2xl border overflow-hidden text-left bg-white transition hover:-translate-y-0.5 hover:shadow-md ${
+                isSel ? 'ring-2 shadow-md' : 'border-slate-200'
+              }`}
+              style={{ borderColor: isSel ? secondary : '#E2E8F0' }}
+            >
+              <div
+                className="h-14 px-3 py-2 flex flex-col justify-between text-white"
+                style={{ background: `linear-gradient(135deg, ${accent} 0%, ${secondary} 100%)` }}
+              >
+                <div className="flex items-center justify-between gap-1">
+                  <span className="text-[9px] font-extrabold uppercase tracking-wider px-1.5 py-0.5 rounded bg-white/20 truncate">
+                    {t.header_badge || t.design_label || 'MNC PACK'}
+                  </span>
+                  {t.is_default && <Star className="w-3 h-3 fill-amber-300 text-amber-300 shrink-0" />}
+                </div>
+                <span className="text-[10px] font-mono-num opacity-90">{(t.pages || []).length} Pages · {t.version || 'v2.0'}</span>
+              </div>
+              <div className="p-3 space-y-1">
+                <div className="text-xs font-extrabold text-slate-900 line-clamp-1">{t.name}</div>
+                <div className="text-[10.5px] text-slate-500 line-clamp-2">{t.design_label || 'Custom Design'} · Default CTC ₹{Math.round(Number(t.default_ctc_annual || 1800000) / 100000)}L</div>
+              </div>
+            </button>
+          );
+        })}
+      </div>
 
       <div className="grid lg:grid-cols-12 gap-5 items-start">
         {/* Left Sidebar: Company Templates List */}

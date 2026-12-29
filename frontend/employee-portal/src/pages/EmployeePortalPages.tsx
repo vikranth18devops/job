@@ -3,7 +3,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useNavigate } from 'react-router-dom';
 import { Cell, Pie, PieChart, ResponsiveContainer, Tooltip } from 'recharts';
 import {
-  Banknote, Calendar, CalendarCheck2, ClipboardList, Clock, Eye, EyeOff,
+  AlertTriangle, Banknote, Calendar, CalendarCheck2, ClipboardList, Clock, Eye, EyeOff,
   FileText, HelpCircle, Laptop, Lock, MapPin, Megaphone, Play, Plus, Printer,
   Receipt, Search, ShieldCheck, Square, Star, Target, Timer, Unlock, UserCheck, X,
 } from 'lucide-react';
@@ -11,6 +11,7 @@ import {
   api, Badge, Button, Card, CompanyLogo, SkeletonCard, formatLabel, useAuth, useToast,
 } from '@hiresphere/shared-ui';
 import { TimesheetCalendar } from '../components/TimesheetCalendar';
+import { BankPfPayrollSetupCard } from '../components/BankPfPayrollSetupCard';
 
 const fmtINR = (n?: number | null) =>
   new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', maximumFractionDigits: 0 }).format(Number(n || 0));
@@ -95,6 +96,9 @@ export const MyDashboardPage: React.FC = () => {
   const { toast } = useToast();
   const nav = useNavigate();
   const { q, d, me, refresh } = useEmpHrms();
+  const myBankPfQ = useQuery({ queryKey: ['hrms-my-bank-pf'], queryFn: () => api.get('/employers/hrms/my-bank-pf') });
+  const bankPfStatus = myBankPfQ.data?.data?.status || 'pending_submission';
+  const jobReqsQ = useQuery({ queryKey: ['hrms-job-reqs'], queryFn: () => api.get('/employers/hrms/job-requisitions') });
   const [mode, setMode] = useState<'office' | 'wfh'>('office');
   const [now, setNow] = useState(Date.now());
 
@@ -128,6 +132,21 @@ export const MyDashboardPage: React.FC = () => {
 
   return (
     <div className="space-y-5 w-full">
+      {/* Payroll Bank & PF Action-Required Reminder Banner */}
+      {(bankPfStatus === 'pending_submission' || bankPfStatus === 'correction_required') && (
+        <div className="rounded-2xl border-2 border-amber-300 bg-amber-50 px-5 py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-sm">
+          <div className="flex items-center gap-3 text-xs text-amber-950">
+            <AlertTriangle className="w-5 h-5 text-amber-600 shrink-0" />
+            <div>
+              <div className="font-extrabold text-sm">Action Required: Complete Bank, PF &amp; Tax Details</div>
+              <div className="text-amber-900">Your salary payout will only update to the Finance team after you save and submit your Bank, PF/UAN &amp; PAN details.</div>
+            </div>
+          </div>
+          <Button size="sm" variant="saffron" onClick={() => nav('/payroll')}>
+            Add Bank &amp; PF Details →
+          </Button>
+        </div>
+      )}
       {/* Animated Executive Hero */}
       <section className="emp-hero-mesh rounded-3xl p-6 sm:p-7 text-white shadow-xl relative overflow-hidden emp-fade-up">
         <div className="absolute -right-20 -top-20 w-72 h-72 rounded-full bg-white/10 blur-3xl" />
@@ -246,84 +265,182 @@ export const MyDashboardPage: React.FC = () => {
         ))}
       </div>
 
-      {/* Balanced 3-Column Row */}
-      <div className="grid lg:grid-cols-12 gap-4 items-stretch emp-fade-up emp-stagger-2">
-        <Card className="lg:col-span-5 p-5 space-y-3">
-          <div className="flex items-center justify-between">
-            <h3 className="font-extrabold text-sm inline-flex items-center gap-1.5"><Megaphone className="w-4 h-4 text-orange-500" /> Announcements</h3>
-            <Badge tone="saffron">Live</Badge>
-          </div>
-          <div className="space-y-2.5">
-            {anns.map((a) => (
-              <div key={a.id} className="p-3 rounded-xl border space-y-1" style={{ backgroundColor: 'var(--hs-surface-alt)', borderColor: 'var(--hs-border)' }}>
-                <div className="flex items-center justify-between gap-2"><strong className="text-xs truncate">{a.title}</strong>{a.pinned && <Badge tone="indigo">Pinned</Badge>}</div>
-                <p className="text-[11px]" style={{ color: 'var(--hs-muted)' }}>{a.body}</p>
-                <div className="text-[10px]" style={{ color: 'var(--hs-muted)' }}>{a.author} · {a.posted_at}</div>
+      {/* Two-Layout Executive Dashboard: LEFT = Organization-Level Updates | RIGHT = Team-Level Updates */}
+      <div className="grid lg:grid-cols-12 gap-5 items-start emp-fade-up emp-stagger-2">
+        {/* ── LEFT COLUMN: ORGANIZATION-LEVEL UPDATES ── */}
+        <div className="lg:col-span-6 space-y-4">
+          <div
+            className="relative overflow-hidden flex items-center justify-between px-5 py-3.5 rounded-2xl text-white shadow-lg"
+            style={{ background: 'linear-gradient(135deg, #0F172A 0%, #1E3A8A 60%, #0284C7 100%)' }}
+          >
+            <div className="absolute inset-0 opacity-[0.08] pointer-events-none" style={{ backgroundImage: 'radial-gradient(#fff 1px, transparent 1px)', backgroundSize: '14px 14px' }} />
+            <div className="relative flex items-center gap-2.5">
+              <span className="w-8 h-8 rounded-xl bg-white/15 backdrop-blur flex items-center justify-center"><Megaphone className="w-4 h-4 text-sky-300" /></span>
+              <div>
+                <div className="text-xs font-extrabold uppercase tracking-wider">Organization-Level Updates</div>
+                <div className="text-[10.5px] text-sky-100/85">Company-wide news, hiring &amp; holidays</div>
               </div>
-            ))}
-          </div>
-        </Card>
-
-        <Card className="lg:col-span-4 p-5 space-y-3">
-          <div className="flex items-center justify-between">
-            <h3 className="font-extrabold text-sm">Leave Balances</h3>
-            <button type="button" onClick={() => nav('/leaves')} className="text-xs font-bold hover:underline" style={{ color: 'var(--hs-jade)' }}>Apply →</button>
-          </div>
-          <div className="space-y-3">
-            {[
-              { l: 'Casual Leave', v: quotas.casual, max: 12, c: '#2563EB' },
-              { l: 'Sick Leave', v: quotas.sick, max: 10, c: '#059669' },
-              { l: 'Earned Leave', v: quotas.earned, max: 18, c: '#7C3AED' },
-              { l: 'Comp Off', v: quotas.comp_off, max: 4, c: '#EA580C' },
-            ].map((b) => (
-              <div key={b.l} className="space-y-1 text-xs">
-                <div className="flex justify-between font-semibold"><span>{b.l}</span><span className="font-mono-num font-bold">{b.v} / {b.max}d</span></div>
-                <div className="h-2 rounded-full overflow-hidden" style={{ backgroundColor: 'var(--hs-surface-alt)' }}>
-                  <div className="h-full rounded-full emp-bar-grow" style={{ width: `${(b.v / b.max) * 100}%`, backgroundColor: b.c }} />
-                </div>
-              </div>
-            ))}
-          </div>
-          <div className="pt-2 border-t text-[11px]" style={{ borderColor: 'var(--hs-border)', color: 'var(--hs-muted)' }}>
-            {leaves.length} leave request(s) on record.
-          </div>
-        </Card>
-
-        <Card className="lg:col-span-3 p-5 space-y-3">
-          <div className="flex items-center justify-between">
-            <h3 className="font-extrabold text-sm">Next Holidays</h3>
-            <button type="button" onClick={() => nav('/policies')} className="text-xs font-bold hover:underline" style={{ color: 'var(--hs-jade)' }}>All →</button>
-          </div>
-          <div className="space-y-2">
-            {holidays.slice(0, 5).map((h) => (
-              <div key={h.id} className="p-2.5 rounded-xl border flex items-center justify-between text-xs" style={{ backgroundColor: 'var(--hs-surface-alt)', borderColor: 'var(--hs-border)' }}>
-                <div className="min-w-0">
-                  <div className="font-bold truncate">{h.name}</div>
-                  <div className="text-[10px] font-mono-num" style={{ color: 'var(--hs-muted)' }}>{h.date}</div>
-                </div>
-                <Badge tone="neutral">{h.type}</Badge>
-              </div>
-            ))}
-          </div>
-        </Card>
-      </div>
-
-      {/* OKR Snapshot */}
-      <Card className="p-5 space-y-3 emp-fade-up emp-stagger-3">
-        <div className="flex items-center justify-between">
-          <h3 className="font-extrabold text-sm">Quarterly OKRs &amp; Goals</h3>
-          <button type="button" onClick={() => nav('/okrs')} className="text-xs font-bold hover:underline" style={{ color: 'var(--hs-jade)' }}>Manage Goals →</button>
-        </div>
-        <div className="grid md:grid-cols-2 gap-3">
-          {okrs.slice(0, 2).map((o) => (
-            <div key={o.id} className="p-3.5 rounded-xl border space-y-2" style={{ backgroundColor: 'var(--hs-surface-alt)', borderColor: 'var(--hs-border)' }}>
-              <div className="flex items-center justify-between gap-2"><Badge tone="indigo">{o.quarter}</Badge><span className="font-mono-num text-xs font-extrabold">{o.progress}%</span></div>
-              <div className="font-bold text-xs">{o.objective}</div>
-              <div className="h-2 rounded-full overflow-hidden bg-white"><div className="h-full rounded-full emp-bar-grow" style={{ width: `${o.progress}%`, backgroundColor: o.progress >= 50 ? '#059669' : '#EA580C' }} /></div>
             </div>
-          ))}
+            <span className="relative inline-flex items-center gap-1.5 text-[10px] font-bold px-2.5 py-1 rounded-full bg-white/15 border border-white/20 backdrop-blur-sm">
+              <span className="w-1.5 h-1.5 rounded-full bg-emerald-300 animate-pulse" /> {d?.company_name || 'Company'}
+            </span>
+          </div>
+
+          <Card className="p-5 space-y-3">
+            <div className="flex items-center justify-between">
+              <h3 className="font-extrabold text-sm inline-flex items-center gap-1.5"><Megaphone className="w-4 h-4 text-orange-500" /> Company Announcements</h3>
+              <Badge tone="saffron">Live</Badge>
+            </div>
+            <div className="space-y-2.5">
+              {anns.length === 0 ? (
+                <div className="text-xs py-3 text-center" style={{ color: 'var(--hs-muted)' }}>No organization announcements posted yet.</div>
+              ) : (
+                anns.map((a) => (
+                  <div key={a.id} className="p-3 rounded-xl border space-y-1" style={{ backgroundColor: 'var(--hs-surface-alt)', borderColor: 'var(--hs-border)' }}>
+                    <div className="flex items-center justify-between gap-2"><strong className="text-xs truncate">{a.title}</strong>{a.pinned && <Badge tone="indigo">Pinned</Badge>}</div>
+                    <p className="text-[11px]" style={{ color: 'var(--hs-muted)' }}>{a.body}</p>
+                    <div className="text-[10px]" style={{ color: 'var(--hs-muted)' }}>{a.author} · {a.posted_at}</div>
+                  </div>
+                ))
+              )}
+            </div>
+          </Card>
+
+          {/* Org Job Requisitions & Hiring Snapshot */}
+          <Card className="p-5 space-y-3">
+            <div className="flex items-center justify-between">
+              <h3 className="font-extrabold text-sm">Org Job Requisitions &amp; Hiring</h3>
+              <button type="button" onClick={() => nav('/job-requisitions')} className="text-xs font-bold hover:underline" style={{ color: 'var(--hs-jade)' }}>Open →</button>
+            </div>
+            <div className="grid grid-cols-3 gap-2.5 text-center">
+              <div className="p-3 rounded-xl border bg-slate-50" style={{ borderColor: 'var(--hs-border)' }}>
+                <div className="text-[10px] font-bold uppercase text-slate-500">Total Reqs</div>
+                <div className="text-xl font-extrabold font-mono-num text-slate-900 mt-0.5">{jobReqsQ.data?.data?.stats?.total ?? 0}</div>
+              </div>
+              <div className="p-3 rounded-xl border bg-amber-50/70 border-amber-200">
+                <div className="text-[10px] font-bold uppercase text-amber-800">Pending</div>
+                <div className="text-xl font-extrabold font-mono-num text-amber-700 mt-0.5">{jobReqsQ.data?.data?.stats?.pending ?? 0}</div>
+              </div>
+              <div className="p-3 rounded-xl border bg-emerald-50/70 border-emerald-200">
+                <div className="text-[10px] font-bold uppercase text-emerald-800">Live Posted</div>
+                <div className="text-xl font-extrabold font-mono-num text-emerald-700 mt-0.5">{jobReqsQ.data?.data?.stats?.approved_posted ?? 0}</div>
+              </div>
+            </div>
+            {(jobReqsQ.data?.data?.items || []).slice(0, 2).map((jr: any) => (
+              <div key={jr.id} className="p-2.5 rounded-xl border flex items-center justify-between gap-2 text-xs" style={{ backgroundColor: 'var(--hs-surface-alt)', borderColor: 'var(--hs-border)' }}>
+                <div className="min-w-0">
+                  <div className="font-bold truncate">{jr.title}</div>
+                  <div className="text-[10px] text-slate-500">{jr.req_code} · {jr.department}</div>
+                </div>
+                <Badge tone={jr.status === 'approved_posted' ? 'jade' : jr.status === 'rejected' ? 'rose' : 'saffron'}>
+                  {jr.status === 'approved_posted' ? 'Live' : jr.status === 'rejected' ? 'Rejected' : 'Pending'}
+                </Badge>
+              </div>
+            ))}
+          </Card>
+
+          <Card className="p-5 space-y-3">
+            <div className="flex items-center justify-between">
+              <h3 className="font-extrabold text-sm">Upcoming Company Holidays</h3>
+              <button type="button" onClick={() => nav('/policies')} className="text-xs font-bold hover:underline" style={{ color: 'var(--hs-jade)' }}>All →</button>
+            </div>
+            <div className="space-y-2">
+              {holidays.slice(0, 5).map((h) => (
+                <div key={h.id} className="p-2.5 rounded-xl border flex items-center justify-between text-xs" style={{ backgroundColor: 'var(--hs-surface-alt)', borderColor: 'var(--hs-border)' }}>
+                  <div className="min-w-0">
+                    <div className="font-bold truncate">{h.name}</div>
+                    <div className="text-[10px] font-mono-num" style={{ color: 'var(--hs-muted)' }}>{h.date}</div>
+                  </div>
+                  <Badge tone="neutral">{h.type}</Badge>
+                </div>
+              ))}
+            </div>
+          </Card>
         </div>
-      </Card>
+
+        {/* ── RIGHT COLUMN: TEAM-LEVEL UPDATES ── */}
+        <div className="lg:col-span-6 space-y-4">
+          <div
+            className="relative overflow-hidden flex items-center justify-between px-5 py-3.5 rounded-2xl text-white shadow-lg"
+            style={{ background: 'linear-gradient(135deg, #134E4A 0%, #0F766E 55%, #059669 100%)' }}
+          >
+            <div className="absolute inset-0 opacity-[0.08] pointer-events-none" style={{ backgroundImage: 'radial-gradient(#fff 1px, transparent 1px)', backgroundSize: '14px 14px' }} />
+            <div className="relative flex items-center gap-2.5">
+              <span className="w-8 h-8 rounded-xl bg-white/15 backdrop-blur flex items-center justify-center"><Target className="w-4 h-4 text-emerald-200" /></span>
+              <div>
+                <div className="text-xs font-extrabold uppercase tracking-wider">Team-Level Updates</div>
+                <div className="text-[10.5px] text-emerald-100/85">Leaves, OKRs &amp; daily execution</div>
+              </div>
+            </div>
+            <span className="relative inline-flex items-center gap-1.5 text-[10px] font-bold px-2.5 py-1 rounded-full bg-white/15 border border-white/20 backdrop-blur-sm">
+              <span className="w-1.5 h-1.5 rounded-full bg-amber-300 animate-pulse" /> {me?.department_name || 'My Team'}
+            </span>
+          </div>
+
+          <Card className="p-5 space-y-3">
+            <div className="flex items-center justify-between">
+              <h3 className="font-extrabold text-sm">Leave Balances &amp; Time Off</h3>
+              <button type="button" onClick={() => nav('/leaves')} className="text-xs font-bold hover:underline" style={{ color: 'var(--hs-jade)' }}>Apply →</button>
+            </div>
+            <div className="grid sm:grid-cols-2 gap-3">
+              {[
+                { l: 'Casual Leave', v: quotas.casual, max: 12, c: '#2563EB' },
+                { l: 'Sick Leave', v: quotas.sick, max: 10, c: '#059669' },
+                { l: 'Earned Leave', v: quotas.earned, max: 18, c: '#7C3AED' },
+                { l: 'Comp Off', v: quotas.comp_off, max: 4, c: '#EA580C' },
+              ].map((b) => (
+                <div key={b.l} className="space-y-1 text-xs p-2.5 rounded-xl border" style={{ backgroundColor: 'var(--hs-surface-alt)', borderColor: 'var(--hs-border)' }}>
+                  <div className="flex justify-between font-semibold"><span>{b.l}</span><span className="font-mono-num font-bold">{b.v} / {b.max}d</span></div>
+                  <div className="h-2 rounded-full overflow-hidden bg-white">
+                    <div className="h-full rounded-full emp-bar-grow" style={{ width: `${(b.v / b.max) * 100}%`, backgroundColor: b.c }} />
+                  </div>
+                </div>
+              ))}
+            </div>
+            <div className="pt-2 border-t flex items-center justify-between text-[11px]" style={{ borderColor: 'var(--hs-border)', color: 'var(--hs-muted)' }}>
+              <span>{leaves.length} leave request(s) on record.</span>
+              <button type="button" onClick={() => nav('/inbox')} className="font-bold text-teal-700 hover:underline">Approvals Inbox →</button>
+            </div>
+          </Card>
+
+          <Card className="p-5 space-y-3">
+            <div className="flex items-center justify-between">
+              <h3 className="font-extrabold text-sm">Team &amp; My Quarterly OKRs</h3>
+              <button type="button" onClick={() => nav('/okrs')} className="text-xs font-bold hover:underline" style={{ color: 'var(--hs-jade)' }}>Manage Goals →</button>
+            </div>
+            <div className="space-y-2.5">
+              {okrs.slice(0, 4).map((o) => (
+                <div key={o.id} className="p-3 rounded-xl border space-y-1.5" style={{ backgroundColor: 'var(--hs-surface-alt)', borderColor: 'var(--hs-border)' }}>
+                  <div className="flex items-center justify-between gap-2"><Badge tone="indigo">{o.quarter}</Badge><span className="font-mono-num text-xs font-extrabold">{o.progress}%</span></div>
+                  <div className="font-bold text-xs">{o.objective}</div>
+                  <div className="h-2 rounded-full overflow-hidden bg-white"><div className="h-full rounded-full emp-bar-grow" style={{ width: `${o.progress}%`, backgroundColor: o.progress >= 50 ? '#059669' : '#EA580C' }} /></div>
+                </div>
+              ))}
+            </div>
+          </Card>
+
+          <Card className="p-5 space-y-3">
+            <div className="flex items-center justify-between">
+              <h3 className="font-extrabold text-sm">Team Activity Snapshot</h3>
+              <Badge tone="jade">Active</Badge>
+            </div>
+            <div className="grid grid-cols-3 gap-2.5 text-center text-xs">
+              <div className="p-3 rounded-xl border bg-slate-50" style={{ borderColor: 'var(--hs-border)' }}>
+                <div className="text-[10px] font-bold uppercase text-slate-500">Hours Logged</div>
+                <div className="text-lg font-extrabold font-mono-num text-teal-700 mt-0.5">{summary.timesheet_hours ?? 0}h</div>
+              </div>
+              <div className="p-3 rounded-xl border bg-slate-50" style={{ borderColor: 'var(--hs-border)' }}>
+                <div className="text-[10px] font-bold uppercase text-slate-500">Avg OKR</div>
+                <div className="text-lg font-extrabold font-mono-num text-indigo-700 mt-0.5">{summary.avg_okr_progress ?? 0}%</div>
+              </div>
+              <div className="p-3 rounded-xl border bg-slate-50" style={{ borderColor: 'var(--hs-border)' }}>
+                <div className="text-[10px] font-bold uppercase text-slate-500">Open Tickets</div>
+                <div className="text-lg font-extrabold font-mono-num text-rose-600 mt-0.5">{summary.open_tickets ?? 0}</div>
+              </div>
+            </div>
+          </Card>
+        </div>
+      </div>
     </div>
   );
 };
@@ -561,6 +678,8 @@ export const MyPayrollPage: React.FC = () => {
           {unlocked ? 'Unlocked · Hide CTC' : 'Unlock Annual CTC & Payslips'}
         </Button>
       </div>
+
+      <BankPfPayrollSetupCard />
 
       <div className="grid sm:grid-cols-4 gap-3">
         {[

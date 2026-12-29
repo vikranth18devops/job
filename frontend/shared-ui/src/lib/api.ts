@@ -37,6 +37,7 @@ export interface AuthUser {
   mobile?: string | null;
   full_name: string;
   avatar_url?: string | null;
+  pan_id?: string | null;
   user_type: string;
   roles: string[];
   permissions: string[];

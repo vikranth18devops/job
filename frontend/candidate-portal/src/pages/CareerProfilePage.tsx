@@ -142,6 +142,11 @@ export const ProfilePage: React.FC = () => {
     onSuccess: async (r) => {
       toast(r.message || 'Profile photo uploaded!', 'success');
       setCropFile(null);
+      localStorage.setItem('hs_avatar_changed', String(Date.now()));
+      qc.invalidateQueries({ queryKey: ['cand-dash'] });
+      qc.invalidateQueries({ queryKey: ['cand-profile'] });
+      qc.invalidateQueries({ queryKey: ['cand-rec'] });
+      qc.invalidateQueries({ queryKey: ['cand-apps'] });
       invalidate();
       await refreshUser();
     },
@@ -152,6 +157,9 @@ export const ProfilePage: React.FC = () => {
     mutationFn: () => api.del('/candidates/profile/photo'),
     onSuccess: async () => {
       toast('Profile photo removed', 'info');
+      localStorage.setItem('hs_avatar_changed', String(Date.now()));
+      qc.invalidateQueries({ queryKey: ['cand-dash'] });
+      qc.invalidateQueries({ queryKey: ['cand-profile'] });
       invalidate();
       await refreshUser();
     },
@@ -396,6 +404,22 @@ export const ProfilePage: React.FC = () => {
             >
               <Printer className="w-3.5 h-3.5" /> Print
             </button>
+            {p.pan_id && (
+              <button
+                type="button"
+                onClick={() => {
+                  navigator.clipboard?.writeText(p.pan_id);
+                  toast(`Platform PAN ID ${p.pan_id} copied!`, 'success');
+                }}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-[11px] font-bold font-mono-num bg-indigo-950/75 hover:bg-indigo-900/90 text-indigo-100 border border-indigo-300/40 backdrop-blur-sm transition"
+                title="Unique HireSphere Platform Candidate PAN ID (click to copy)"
+              >
+                <ShieldCheck className="w-3 h-3 text-emerald-300" />
+                <span className="font-sans text-[9.5px] uppercase tracking-wider text-indigo-300">PAN</span>
+                <span>{p.pan_id}</span>
+                <Copy className="w-3 h-3 opacity-75" />
+              </button>
+            )}
             {p.referral_code && (
               <button
                 type="button"
@@ -464,6 +488,24 @@ export const ProfilePage: React.FC = () => {
                   {form.visibility === 'private' ? 'Private' : form.visibility === 'recruiters_only' ? 'Recruiters Only' : 'Public'}
                 </Badge>
               </div>
+              {p.pan_id && (
+                <div className="flex items-center gap-2 flex-wrap pt-0.5">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      navigator.clipboard?.writeText(p.pan_id);
+                      toast(`Platform PAN ID ${p.pan_id} copied!`, 'success');
+                    }}
+                    className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 text-indigo-700 text-[11px] font-extrabold font-mono-num tracking-wide transition"
+                    title="Unique HireSphere Platform Candidate PAN ID (click to copy)"
+                  >
+                    <ShieldCheck className="w-3 h-3 shrink-0" />
+                    <span className="font-sans text-[9.5px] uppercase text-indigo-500">PAN ID</span>
+                    <span>{p.pan_id}</span>
+                    <Copy className="w-2.5 h-2.5 opacity-65 shrink-0" />
+                  </button>
+                </div>
+              )}
               <p className="text-sm font-medium truncate" style={{ color: 'var(--hs-muted)' }}>
                 {form.headline || form.current_designation || 'Add your professional headline'}
               </p>

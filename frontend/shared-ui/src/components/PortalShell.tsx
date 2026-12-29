@@ -1,9 +1,9 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { NavLink, useNavigate } from 'react-router-dom';
 import { useLocation } from 'react-router-dom';
-import { Bell, ChevronLeft, Command, Grip, LogOut, Menu, Moon, Palette, Search, Sun, X } from 'lucide-react';
+import { Bell, ChevronDown, ChevronLeft, ChevronRight, Command, Grip, LogOut, Menu, Moon, Palette, PanelLeftClose, PanelLeftOpen, Search, Sun, X } from 'lucide-react';
 import { HireSphereLogo, cn } from './primitives';
-import { api } from '../lib/api';
+import { api, API_BASE } from '../lib/api';
 import { useAuth, useTheme, useToast } from '../lib/context';
 import { ThemeStudioDrawer } from './ThemeStudio';
 import { AppFooter } from './AppFooter';
@@ -14,6 +14,27 @@ export interface NavItem {
   icon: React.ReactNode;
   badge?: string | number;
   group?: string;
+}
+
+/** Hook for any portal module page to react to the global top-bar search query in real time. */
+export function useGlobalSearch(): [string, (q: string) => void] {
+  const [query, setQuery] = useState<string>(() => {
+    try { return sessionStorage.getItem('hs_global_search') || ''; } catch { return ''; }
+  });
+  useEffect(() => {
+    const handler = (e: Event) => {
+      const val = (e as CustomEvent<string>).detail ?? '';
+      setQuery(val);
+    };
+    window.addEventListener('hs-global-search', handler as EventListener);
+    return () => window.removeEventListener('hs-global-search', handler as EventListener);
+  }, []);
+  const update = (next: string) => {
+    try { sessionStorage.setItem('hs_global_search', next); } catch {}
+    setQuery(next);
+    window.dispatchEvent(new CustomEvent('hs-global-search', { detail: next }));
+  };
+  return [query, update];
 }
 
 /**
@@ -43,9 +64,59 @@ export const PortalShell: React.FC<{
   const [cmdOpen, setCmdOpen] = useState(false);
   const [launchpadOpen, setLaunchpadOpen] = useState(false);
   const [cmdQuery, setCmdQuery] = useState('');
+  const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(() => {
+    try { return localStorage.getItem('hs_sidebar_collapsed') === '1'; } catch { return false; }
+  });
+  const [collapsedGroups, setCollapsedGroups] = useState<Record<string, boolean>>(() => {
+    try { return JSON.parse(localStorage.getItem('hs_nav_groups_collapsed') || '{}') || {}; } catch { return {}; }
+  });
+  const toggleGroup = (gname: string) => {
+    setCollapsedGroups((prev) => {
+      const next = { ...prev, [gname]: !prev[gname] };
+      try { localStorage.setItem('hs_nav_groups_collapsed', JSON.stringify(next)); } catch {}
+      return next;
+    });
+  };
+  const [globalSearch, setGlobalSearch] = useState<string>(() => {
+    try { return sessionStorage.getItem('hs_global_search') || ''; } catch { return ''; }
+  });
+  const [searchFocused, setSearchFocused] = useState(false);
   const navigate = useNavigate();
   const location = useLocation();
   const activeItem = navItems.find((n) => n.to === location.pathname) || navItems[0];
+
+  const toggleSidebarCollapsed = () => {
+    setSidebarCollapsed((prev) => {
+      const next = !prev;
+      try { localStorage.setItem('hs_sidebar_collapsed', next ? '1' : '0'); } catch {}
+      return next;
+    });
+  };
+
+  const applyGlobalSearch = (val: string) => {
+    setGlobalSearch(val);
+    try { sessionStorage.setItem('hs_global_search', val); } catch {}
+    window.dispatchEvent(new CustomEvent('hs-global-search', { detail: val }));
+  };
+
+  // Universal live page-content filter helper so typing in the top search box works in ALL modules
+  useEffect(() => {
+    const q = globalSearch.trim().toLowerCase();
+    const timer = window.setTimeout(() => {
+      const main = document.querySelector('main');
+      if (!main) return;
+      const rows = main.querySelectorAll<HTMLElement>('tbody tr');
+      rows.forEach((tr) => {
+        if (!q) {
+          tr.style.display = '';
+          return;
+        }
+        const txt = (tr.innerText || '').toLowerCase();
+        tr.style.display = txt.includes(q) ? '' : 'none';
+      });
+    }, 80);
+    return () => window.clearTimeout(timer);
+  }, [globalSearch, location.pathname]);
 
   // Global ⌘K / Ctrl+K shortcut for instant module jumping
   useEffect(() => {
@@ -131,17 +202,98 @@ export const PortalShell: React.FC<{
     </div>
   ) : null;
 
+  const topSearchMatches = navItems.filter((n) =>
+    globalSearch.trim() && (
+      n.label.toLowerCase().includes(globalSearch.trim().toLowerCase()) ||
+      (n.group || '').toLowerCase().includes(globalSearch.trim().toLowerCase())
+    )
+  );
+
   const cmdTrigger = (
-    <button
-      onClick={() => setCmdOpen(true)}
-      className="hidden md:flex items-center justify-between gap-4 px-3.5 py-2 rounded-xl border text-xs w-64 lg:w-72 transition hover:border-[var(--hs-saffron)]"
-      style={{ backgroundColor: 'var(--hs-surface-alt)', borderColor: 'var(--hs-border)', color: 'var(--hs-muted)' }}
-    >
-      <span className="inline-flex items-center gap-2"><Search className="w-3.5 h-3.5" /> Jump to module...</span>
-      <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded text-[10px] font-bold" style={{ backgroundColor: 'var(--hs-surface-solid)', color: 'var(--hs-ink)' }}>
-        <Command className="w-2.5 h-2.5" />K
-      </span>
-    </button>
+    <div className="relative hidden md:block w-64 lg:w-80">
+      <div
+        className="flex items-center gap-2 px-3 py-1.5 rounded-xl border text-xs transition focus-within:ring-2 focus-within:ring-indigo-500/20 focus-within:border-[var(--hs-saffron)]"
+        style={{ backgroundColor: 'var(--hs-surface-alt)', borderColor: 'var(--hs-border)', color: 'var(--hs-ink)' }}
+      >
+        <Search className="w-3.5 h-3.5 shrink-0" style={{ color: 'var(--hs-muted)' }} />
+        <input
+          value={globalSearch}
+          onChange={(e) => applyGlobalSearch(e.target.value)}
+          onFocus={() => setSearchFocused(true)}
+          onBlur={() => window.setTimeout(() => setSearchFocused(false), 160)}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' && topSearchMatches.length > 0) {
+              navigate(topSearchMatches[0].to);
+              setSearchFocused(false);
+            } else if (e.key === 'Escape') {
+              applyGlobalSearch('');
+              setSearchFocused(false);
+            }
+          }}
+          placeholder="Search modules, candidates, jobs..."
+          className="flex-1 bg-transparent outline-none text-xs placeholder:opacity-70"
+          style={{ color: 'var(--hs-ink)' }}
+        />
+        {globalSearch ? (
+          <button
+            type="button"
+            onClick={() => applyGlobalSearch('')}
+            className="p-0.5 rounded hover:bg-black/10"
+            title="Clear search"
+          >
+            <X className="w-3 h-3" />
+          </button>
+        ) : (
+          <button
+            type="button"
+            onClick={() => setCmdOpen(true)}
+            title="Open Command Palette (⌘K)"
+            className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded text-[10px] font-bold shrink-0"
+            style={{ backgroundColor: 'var(--hs-surface-solid)', color: 'var(--hs-muted)' }}
+          >
+            <Command className="w-2.5 h-2.5" />K
+          </button>
+        )}
+      </div>
+      {searchFocused && globalSearch.trim().length > 0 && (
+        <div
+          className="absolute left-0 right-0 top-full mt-1.5 z-50 rounded-2xl border shadow-xl overflow-hidden py-1.5"
+          style={{ backgroundColor: 'var(--hs-surface-solid)', borderColor: 'var(--hs-border)' }}
+        >
+          <div className="px-3 py-1 text-[10px] font-bold uppercase tracking-wider flex items-center justify-between" style={{ color: 'var(--hs-muted)' }}>
+            <span>Filtering current page + Modules</span>
+            <button type="button" onMouseDown={(e) => { e.preventDefault(); applyGlobalSearch(''); }} className="text-indigo-600 hover:underline normal-case">Reset</button>
+          </div>
+          {topSearchMatches.length === 0 ? (
+            <div className="px-3 py-2 text-[11px]" style={{ color: 'var(--hs-muted)' }}>
+              No module named &ldquo;{globalSearch}&rdquo; — filtering table rows on this page.
+            </div>
+          ) : (
+            topSearchMatches.slice(0, 6).map((item) => (
+              <button
+                key={item.to}
+                type="button"
+                onMouseDown={(e) => {
+                  e.preventDefault();
+                  navigate(item.to);
+                  setSearchFocused(false);
+                }}
+                className="w-full px-3 py-2 flex items-center justify-between gap-2 text-xs hover:bg-black/[0.04] transition text-left"
+                style={{ color: 'var(--hs-ink)' }}
+              >
+                <span className="flex items-center gap-2 min-w-0">
+                  <span style={{ color: 'var(--hs-saffron)' }}>{item.icon}</span>
+                  <span className="font-semibold truncate">{item.label}</span>
+                </span>
+                <span className="text-[10px] px-1.5 py-0.5 rounded-full shrink-0" style={{ backgroundColor: 'var(--hs-surface-alt)', color: 'var(--hs-muted)' }}>
+                  {item.group || 'Module'}
+                </span>
+              </button>
+            ))
+          )}
+        </div>
+      )}
+    </div>
   );
 
   const handleQuickToggleTheme = async () => {
@@ -199,12 +351,26 @@ export const PortalShell: React.FC<{
         )}
       </button>
       <div className="hidden sm:flex items-center gap-2 pl-1.5 pr-3 py-1 rounded-full border" style={{ backgroundColor: 'var(--hs-surface-solid)', borderColor: 'var(--hs-border)' }}>
-        <div
-          className="w-7 h-7 rounded-full flex items-center justify-center text-[11px] font-bold text-white"
-          style={{ background: `linear-gradient(135deg, ${skinMeta.primary}, ${skinMeta.ai})` }}
-        >
-          {(user?.full_name || 'U').slice(0, 2).toUpperCase()}
-        </div>
+        {user?.avatar_url ? (
+          <img
+            src={
+              /^https?:\/\//i.test(user.avatar_url) || user.avatar_url.startsWith('data:')
+                ? user.avatar_url
+                : user.avatar_url.startsWith('/api/')
+                  ? `${API_BASE.replace(/\/api\/v1\/?$/, '')}${user.avatar_url}`
+                  : user.avatar_url
+            }
+            alt={user?.full_name || 'User'}
+            className="w-7 h-7 rounded-full object-cover object-top border border-black/10 shrink-0"
+          />
+        ) : (
+          <div
+            className="w-7 h-7 rounded-full flex items-center justify-center text-[11px] font-bold text-white shrink-0"
+            style={{ background: `linear-gradient(135deg, ${skinMeta.primary}, ${skinMeta.ai})` }}
+          >
+            {(user?.full_name || 'U').slice(0, 2).toUpperCase()}
+          </div>
+        )}
         <span className="text-xs font-semibold max-w-[100px] truncate">{user?.full_name?.split(' ')[0]}</span>
       </div>
       <button
@@ -380,7 +546,7 @@ export const PortalShell: React.FC<{
 
   /* ===================== LAYOUT 2: GROUPED SIDEBAR OR SLIM ICON RAIL ===================== */
   if (layout === 'sidebar' || layout === 'rail') {
-    const isRail = layout === 'rail';
+    const isRail = layout === 'rail' || sidebarCollapsed;
     return (
       <div className="min-h-screen flex" style={{ color: 'var(--hs-ink)' }}>
         {menuOpen && <div className="fixed inset-0 bg-black/45 z-30 lg:hidden" onClick={() => setMenuOpen(false)} />}
@@ -393,20 +559,56 @@ export const PortalShell: React.FC<{
           )}
           style={{ backgroundColor: 'var(--hs-surface-solid)', borderColor: 'var(--hs-border)' }}
         >
-          <div className={cn('h-16 flex items-center border-b', isRail ? 'justify-center px-2' : 'justify-between px-5')} style={{ borderColor: 'var(--hs-border)' }}>
+          <div className={cn('h-16 flex items-center border-b', isRail ? 'justify-center px-2' : 'justify-between px-4')} style={{ borderColor: 'var(--hs-border)' }}>
             {isRail ? (brandCompactSlot || <HireSphereLogo size={30} />) : (brandSlot || <HireSphereLogo size={30} subtitle={portalLabel} />)}
-            {!isRail && <button className="lg:hidden p-1" onClick={() => setMenuOpen(false)}><X className="w-5 h-5" /></button>}
+            <div className="flex items-center gap-1">
+              {layout === 'sidebar' && !isRail && (
+                <button
+                  type="button"
+                  onClick={toggleSidebarCollapsed}
+                  title="Collapse menu bar"
+                  className="hidden lg:inline-flex items-center justify-center w-8 h-8 rounded-lg hover:bg-black/[0.06] transition"
+                  style={{ color: 'var(--hs-muted)' }}
+                >
+                  <PanelLeftClose className="w-4 h-4" />
+                </button>
+              )}
+              {!isRail && <button className="lg:hidden p-1" onClick={() => setMenuOpen(false)}><X className="w-5 h-5" /></button>}
+            </div>
           </div>
 
-          <nav className="flex-1 overflow-y-auto px-3 py-4 space-y-5">
-            {groupedNav.map((grp) => (
+          {layout === 'sidebar' && isRail && (
+            <div className="hidden lg:flex justify-center pt-2">
+              <button
+                type="button"
+                onClick={toggleSidebarCollapsed}
+                title="Expand menu bar"
+                className="inline-flex items-center justify-center w-10 h-8 rounded-xl border hover:bg-black/[0.04] transition"
+                style={{ borderColor: 'var(--hs-border)', color: 'var(--hs-muted)' }}
+              >
+                <PanelLeftOpen className="w-4 h-4" />
+              </button>
+            </div>
+          )}
+
+          <nav className="flex-1 overflow-y-auto px-3 py-4 space-y-4">
+            {groupedNav.map((grp) => {
+              const isGroupCollapsed = !isRail && Boolean(collapsedGroups[grp.name]);
+              return (
               <div key={grp.name} className="space-y-1">
                 {!isRail && groupedNav.length > 1 && (
-                  <div className="px-3 pb-1 text-[10px] font-bold uppercase tracking-[0.14em]" style={{ color: 'var(--hs-muted)' }}>
-                    {grp.name}
-                  </div>
+                  <button
+                    type="button"
+                    onClick={() => toggleGroup(grp.name)}
+                    className="w-full px-3 py-1 rounded-lg flex items-center justify-between text-[10px] font-bold uppercase tracking-[0.14em] hover:bg-black/[0.04] transition"
+                    style={{ color: 'var(--hs-muted)' }}
+                    title={isGroupCollapsed ? `Expand ${grp.name}` : `Collapse ${grp.name}`}
+                  >
+                    <span>{grp.name}</span>
+                    {isGroupCollapsed ? <ChevronRight className="w-3.5 h-3.5 opacity-70" /> : <ChevronDown className="w-3.5 h-3.5 opacity-70" />}
+                  </button>
                 )}
-                {grp.items.map((item) => (
+                {!isGroupCollapsed && grp.items.map((item) => (
                   <NavLink
                     key={item.to}
                     to={item.to}
@@ -432,7 +634,7 @@ export const PortalShell: React.FC<{
                   </NavLink>
                 ))}
               </div>
-            ))}
+            );})}
           </nav>
 
           {!isRail && (() => {
@@ -488,6 +690,17 @@ export const PortalShell: React.FC<{
               <button className="lg:hidden p-2 rounded-xl border" style={{ borderColor: 'var(--hs-border)' }} onClick={() => setMenuOpen(true)}>
                 <Menu className="w-4 h-4" />
               </button>
+              {layout === 'sidebar' && (
+                <button
+                  type="button"
+                  onClick={toggleSidebarCollapsed}
+                  title={sidebarCollapsed ? 'Expand sidebar menu' : 'Minimize sidebar menu'}
+                  className="hidden lg:inline-flex items-center justify-center w-9 h-9 rounded-xl border hover:bg-black/[0.04] transition shrink-0"
+                  style={{ borderColor: 'var(--hs-border)', color: 'var(--hs-muted)', backgroundColor: 'var(--hs-surface-solid)' }}
+                >
+                  {sidebarCollapsed ? <PanelLeftOpen className="w-4 h-4" /> : <PanelLeftClose className="w-4 h-4" />}
+                </button>
+              )}
               {cmdTrigger}
             </div>
             {actionControls}

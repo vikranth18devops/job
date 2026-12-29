@@ -1,13 +1,13 @@
 import React, { useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { useNavigate } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import {
   CalendarClock, CalendarPlus, Clock, Copy, Download, Eye, EyeOff, Flame, Globe, Hash, Link2, Mail, Pause,
   Pencil, RefreshCw, Search, Sparkles, ShieldAlert, Star, Trash2, Users,
   ArrowRight, MessageSquare, LayoutGrid, List, GripVertical, XCircle,
 } from 'lucide-react';
 import {
-  api, Badge, Button, Card, EmptyState, Input, Modal, PageHeader, Select, Textarea, formatLabel, formatSalary, statusTone, useToast,
+  api, API_BASE, Badge, Button, Card, EmptyState, Input, Modal, PageHeader, Select, Textarea, formatLabel, formatSalary, statusTone, useToast,
 } from '@hiresphere/shared-ui';
 import { SendCandidateEmailModal } from '../components/SendCandidateEmailModal';
 import { CandidateDetailDrawer } from '../components/CandidateDetailDrawer';
@@ -1243,7 +1243,10 @@ export const CreateJobPage: React.FC = () => {
 export const PipelineKanbanPage: React.FC = () => {
   const qc = useQueryClient();
   const { toast } = useToast();
-  const [viewMode, setViewMode] = useState<'board' | 'list'>('board');
+  const [viewMode, setViewMode] = useState<'flow' | 'board' | 'list'>('flow');
+  const [flowFilter, setFlowFilter] = useState<string>('ALL');
+  const [flowSearch, setFlowSearch] = useState('');
+  const [recruiterFilter, setRecruiterFilter] = useState<string>('ALL');
   const [draggedId, setDraggedId] = useState<string | null>(null);
   const [hoverStage, setHoverStage] = useState<string | null>(null);
   const [mailApp, setMailApp] = useState<any>(null);
@@ -1251,7 +1254,7 @@ export const PipelineKanbanPage: React.FC = () => {
   const compQ = useQuery({ queryKey: ['emp-comp'], queryFn: () => api.get('/employers/company') });
   const companyName = compQ.data?.data?.name || 'HireSphere Partner';
 
-  const q = useQuery({ queryKey: ['ats-pipeline'], queryFn: () => api.get('/ats/pipeline') });
+  const q = useQuery({ queryKey: ['ats-pipeline'], queryFn: () => api.get('/ats/pipeline'), refetchInterval: 15_000, refetchOnWindowFocus: true });
   const moveMut = useMutation({
     mutationFn: ({ id, to_stage }: { id: string; to_stage: string }) => api.post(`/ats/applications/${id}/move`, { to_stage }),
     onSuccess: (_, vars) => {
@@ -1262,31 +1265,320 @@ export const PipelineKanbanPage: React.FC = () => {
     onError: (e: any) => toast(e.message, 'error'),
   });
 
-  const columns = (q.data?.data?.columns || []).filter((c: any) =>
-    ['new_applications', 'resume_screening', 'shortlisted', 'assessment', 'technical_interview', 'hr_interview', 'offer_released', 'hired', 'rejected'].includes(c.code)
+  const rawColumns = (q.data?.data?.columns || []).filter((c: any) =>
+    [
+      'new_applications', 'resume_screening', 'recruiter_screening', 'shortlisted',
+      'assessment', 'technical_interview', 'manager_interview', 'hr_interview',
+      'final_selection', 'offer_released', 'offer_accepted', 'hired', 'on_hold', 'rejected',
+    ].includes(c.code)
   );
+  const allFlatUnfiltered = rawColumns.flatMap((c: any) => c.candidates);
+  const recruiterOptions: string[] = Array.from(
+    new Set(
+      (q.data?.data?.recruiters || allFlatUnfiltered.map((card: any) => card.recruiter_name).filter(Boolean)) as string[],
+    ),
+  ).sort();
+  const columns = rawColumns.map((c: any) => ({
+    ...c,
+    candidates: recruiterFilter === 'ALL'
+      ? c.candidates
+      : c.candidates.filter((card: any) => (card.recruiter_name || 'Direct Apply / HR') === recruiterFilter),
+  }));
   const allStages = q.data?.data?.columns || [];
   const flatCandidates = columns.flatMap((c: any) => c.candidates.map((card: any) => ({ ...card, stageName: c.name, stageColor: c.color })));
 
-  return (
-    <div className="space-y-6">
-      <PageHeader
-        eyebrow="Interactive Drag & Drop ATS"
-        title="Recruitment Pipeline"
-        subtitle="Drag candidate cards across columns to advance stages live, or toggle to compact list view. Every transition is audited."
-        actions={
-          <div className="flex rounded-xl p-1 border" style={{ backgroundColor: 'var(--hs-surface-alt)', borderColor: 'var(--hs-border)' }}>
-            <button onClick={() => setViewMode('board')} className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold" style={viewMode === 'board' ? { backgroundColor: 'var(--hs-saffron)', color: 'var(--hs-saffron-ink)' } : { color: 'var(--hs-muted)' }}>
-              <LayoutGrid className="w-3.5 h-3.5" /> Board
-            </button>
-            <button onClick={() => setViewMode('list')} className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold" style={viewMode === 'list' ? { backgroundColor: 'var(--hs-saffron)', color: 'var(--hs-saffron-ink)' } : { color: 'var(--hs-muted)' }}>
-              <List className="w-3.5 h-3.5" /> List
-            </button>
-          </div>
-        }
-      />
+  const FLOW_PHASES = [
+    { id: 'phase_screen', step: '01', label: 'Sourcing & Screen', color: '#EA580C', soft: '#FFF7ED', codes: ['new_applications', 'resume_screening', 'recruiter_screening', 'shortlisted'] },
+    { id: 'phase_iv', step: '02', label: 'Interviews & Eval', color: '#4F46E5', soft: '#EEF2FF', codes: ['assessment', 'technical_interview', 'manager_interview', 'hr_interview', 'final_selection'] },
+    { id: 'phase_offer', step: '03', label: 'Offer & E-Sign', color: '#0284C7', soft: '#F0F9FF', codes: ['offer_released', 'offer_accepted'] },
+    { id: 'phase_hired', step: '04', label: 'Hired, BGV & HRMS', color: '#059669', soft: '#ECFDF5', codes: ['hired'] },
+  ];
+  const phaseIdxForStage = (code: string) => FLOW_PHASES.findIndex((p) => p.codes.includes(code));
+  const holdRejCandidates = flatCandidates.filter((c: any) => c.stage === 'on_hold' || c.stage === 'rejected');
+  const filteredFlowCandidates = flatCandidates.filter((c: any) => {
+    const qStr = flowSearch.trim().toLowerCase();
+    if (qStr && !`${c.candidate_name} ${c.job_title} ${c.recruitment_request_id || ''} ${c.employee_id || ''}`.toLowerCase().includes(qStr)) return false;
+    if (flowFilter === 'ALL') return true;
+    const pHit = FLOW_PHASES.find((p) => p.id === flowFilter);
+    if (pHit) return pHit.codes.includes(c.stage);
+    return c.stage === flowFilter;
+  });
 
-      {viewMode === 'board' ? (
+  return (
+    <div className="space-y-4 w-full">
+      {/* Crisp Header Ribbon */}
+      <div
+        className="rounded-2xl border bg-white px-5 py-3.5 flex flex-col lg:flex-row lg:items-center justify-between gap-3 shadow-sm"
+        style={{ borderColor: '#E2E8F0', borderLeft: '4px solid #4F46E5' }}
+      >
+        <div className="space-y-0.5 min-w-0">
+          <div className="flex items-center gap-2 text-[10.5px] font-bold uppercase tracking-wider text-slate-500">
+            <span>ATS Flow</span>
+            <span className="opacity-40">/</span>
+            <span className="text-indigo-700">Live Recruitment Funnel</span>
+            <span className="opacity-40">·</span>
+            <span className="font-mono-num normal-case text-slate-700">{flatCandidates.length} active profiles</span>
+          </div>
+          <h1 className="text-xl font-extrabold tracking-tight text-slate-900">Recruitment Pipeline</h1>
+        </div>
+        <div className="flex items-center gap-2 flex-wrap shrink-0">
+          <select
+            value={recruiterFilter}
+            onChange={(e) => setRecruiterFilter(e.target.value)}
+            aria-label="Filter by recruiter"
+            className="px-2.5 py-1.5 rounded-xl border text-xs font-bold bg-slate-50 text-slate-800 outline-none focus:ring-2 focus:ring-indigo-500/20"
+            style={{ borderColor: '#E2E8F0' }}
+          >
+            <option value="ALL">All Recruiters ({allFlatUnfiltered.length})</option>
+            {recruiterOptions.map((rec) => (
+              <option key={rec} value={rec}>
+                {rec} ({allFlatUnfiltered.filter((c: any) => (c.recruiter_name || 'Direct Apply / HR') === rec).length})
+              </option>
+            ))}
+          </select>
+          <input
+            value={flowSearch}
+            onChange={(e) => setFlowSearch(e.target.value)}
+            placeholder="Search candidate, REQ-ID, role…"
+            className="px-3 py-1.5 rounded-xl border text-xs bg-slate-50 outline-none focus:ring-2 focus:ring-indigo-500/20 w-56"
+            style={{ borderColor: '#E2E8F0' }}
+          />
+          <div className="flex rounded-xl p-1 border" style={{ backgroundColor: 'var(--hs-surface-alt)', borderColor: 'var(--hs-border)' }}>
+            {([
+              { id: 'flow', label: 'Stage Flow', icon: <ArrowRight className="w-3.5 h-3.5" /> },
+              { id: 'board', label: 'Kanban', icon: <LayoutGrid className="w-3.5 h-3.5" /> },
+              { id: 'list', label: 'List', icon: <List className="w-3.5 h-3.5" /> },
+            ] as const).map((m) => (
+              <button
+                key={m.id}
+                type="button"
+                onClick={() => setViewMode(m.id)}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold transition"
+                style={viewMode === m.id ? { backgroundColor: '#0F172A', color: '#FFFFFF' } : { color: 'var(--hs-muted)' }}
+              >
+                {m.icon} {m.label}
+              </button>
+            ))}
+          </div>
+        </div>
+      </div>
+
+      {viewMode === 'flow' ? (
+        <div className="space-y-4">
+          {/* Zero-Scroll 4-Phase Interactive Visual Flow */}
+          <div className="grid md:grid-cols-2 xl:grid-cols-4 gap-3">
+            {FLOW_PHASES.map((phase) => {
+              const phaseCols = columns.filter((c: any) => phase.codes.includes(c.code));
+              const phaseTotal = phaseCols.reduce((sum: number, c: any) => sum + c.candidates.length, 0);
+              const pct = flatCandidates.length ? Math.round((phaseTotal / flatCandidates.length) * 100) : 0;
+              const isPhaseAct = flowFilter === phase.id;
+              return (
+                <div
+                  key={phase.id}
+                  onClick={() => setFlowFilter(isPhaseAct ? 'ALL' : phase.id)}
+                  className={`rounded-2xl border p-4 cursor-pointer transition space-y-3 relative overflow-hidden ${
+                    isPhaseAct ? 'bg-white ring-2 shadow-sm' : 'bg-white hover:border-slate-300 hover:shadow-sm'
+                  }`}
+                  style={{
+                    borderColor: isPhaseAct ? phase.color : '#E2E8F0',
+                    boxShadow: isPhaseAct ? `0 0 0 1px ${phase.color}30` : undefined,
+                  }}
+                >
+                  <div className="h-1 absolute top-0 left-0 right-0" style={{ backgroundColor: phase.color }} />
+                  <div className="flex items-start justify-between gap-2">
+                    <div>
+                      <span className="font-mono-num text-[10px] font-extrabold uppercase tracking-wider" style={{ color: phase.color }}>
+                        Step {phase.step}
+                      </span>
+                      <div className="text-sm font-extrabold text-slate-900">{phase.label}</div>
+                    </div>
+                    <div className="text-right">
+                      <div className="text-2xl font-extrabold font-mono-num leading-none" style={{ color: phase.color }}>{phaseTotal}</div>
+                      <div className="text-[10px] font-bold text-slate-400 mt-0.5">{pct}% share</div>
+                    </div>
+                  </div>
+                  <div className="h-1.5 rounded-full bg-slate-100 overflow-hidden">
+                    <div className="h-full rounded-full transition-all duration-500" style={{ width: `${Math.max(phaseTotal > 0 ? 10 : 0, pct)}%`, backgroundColor: phase.color }} />
+                  </div>
+                  <div className="flex flex-wrap gap-1.5 pt-0.5">
+                    {phaseCols.map((col: any) => {
+                      const activeChip = flowFilter === col.code;
+                      return (
+                        <button
+                          key={col.code}
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setFlowFilter(activeChip ? 'ALL' : col.code);
+                          }}
+                          className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10.5px] font-bold border transition ${
+                            activeChip
+                              ? 'text-white border-transparent'
+                              : col.candidates.length > 0
+                                ? 'bg-slate-50 text-slate-800 border-slate-200 hover:border-slate-400'
+                                : 'bg-white text-slate-400 border-slate-100'
+                          }`}
+                          style={activeChip ? { backgroundColor: phase.color } : undefined}
+                        >
+                          <span className="truncate max-w-[115px]">{col.name.replace(' Applications', '').replace(' Interview', '')}</span>
+                          <span className="font-mono-num">{col.candidates.length}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+
+          {/* Filter Status Strip + Hold/Rejected Quick Pills */}
+          <div className="flex items-center justify-between gap-2 flex-wrap px-1">
+            <div className="flex items-center gap-1.5 flex-wrap text-xs">
+              <button
+                type="button"
+                onClick={() => setFlowFilter('ALL')}
+                className={`px-3 py-1 rounded-full font-bold border transition ${flowFilter === 'ALL' ? 'bg-slate-900 text-white border-slate-900' : 'bg-white text-slate-600 border-slate-200 hover:border-slate-400'}`}
+              >
+                All Active ({flatCandidates.length})
+              </button>
+              <button
+                type="button"
+                onClick={() => setFlowFilter(flowFilter === 'on_hold' ? 'ALL' : 'on_hold')}
+                className={`px-3 py-1 rounded-full font-bold border transition ${flowFilter === 'on_hold' ? 'bg-amber-600 text-white border-amber-600' : 'bg-white text-amber-800 border-amber-200 hover:bg-amber-50'}`}
+              >
+                On Hold ({flatCandidates.filter((c: any) => c.stage === 'on_hold').length})
+              </button>
+              <button
+                type="button"
+                onClick={() => setFlowFilter(flowFilter === 'rejected' ? 'ALL' : 'rejected')}
+                className={`px-3 py-1 rounded-full font-bold border transition ${flowFilter === 'rejected' ? 'bg-rose-600 text-white border-rose-600' : 'bg-white text-rose-700 border-rose-200 hover:bg-rose-50'}`}
+              >
+                Rejected ({flatCandidates.filter((c: any) => c.stage === 'rejected').length})
+              </button>
+              {holdRejCandidates.length === 0 && flowFilter === 'ALL' && (
+                <span className="text-[11px] text-slate-400 ml-1">Live-synced every 15s from Screening, Zoom Interviews, Offers &amp; BGV</span>
+              )}
+            </div>
+            <span className="text-[11px] font-bold text-slate-500">
+              Showing {filteredFlowCandidates.length} of {flatCandidates.length} candidate(s)
+            </span>
+          </div>
+
+          {/* Crisp Single-Line Journey Deck (Zero Horizontal Scroll!) */}
+          <Card className="p-0 overflow-hidden">
+            {filteredFlowCandidates.length === 0 ? (
+              <div className="p-8 text-center text-xs" style={{ color: 'var(--hs-muted)' }}>
+                No candidates match this phase/filter. Click <strong>All Active</strong> to reset.
+              </div>
+            ) : (
+              <div className="divide-y" style={{ borderColor: 'var(--hs-border)' }}>
+                {filteredFlowCandidates.map((card: any) => {
+                  const pIdx = phaseIdxForStage(card.stage);
+                  return (
+                    <div key={card.id} className="px-4 py-3.5 flex flex-col lg:flex-row lg:items-center justify-between gap-3 hover:bg-slate-50/70 transition">
+                      {/* Left: Candidate Identity */}
+                      <div className="flex items-center gap-3 min-w-0 lg:w-[32%]">
+                        {card.avatar_url ? (
+                          <img
+                            src={card.avatar_url.startsWith('/api/') ? `${API_BASE.replace(/\/api\/v1\/?$/, '')}${card.avatar_url}` : card.avatar_url}
+                            alt={card.candidate_name}
+                            className="w-10 h-10 rounded-full object-cover object-top border shrink-0"
+                            style={{ borderColor: 'var(--hs-border)' }}
+                          />
+                        ) : (
+                          <div className="w-10 h-10 rounded-full flex items-center justify-center text-xs font-extrabold text-white shrink-0" style={{ background: 'linear-gradient(135deg, #4F46E5, #0EA5E9)' }}>
+                            {(card.candidate_name || 'C').slice(0, 2).toUpperCase()}
+                          </div>
+                        )}
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-1.5 flex-wrap">
+                            <button type="button" onClick={() => card.candidate_id && setViewCandId(card.candidate_id)} className="font-extrabold text-sm text-slate-900 hover:underline truncate">
+                              {card.candidate_name}
+                            </button>
+                            <Badge tone="orchid">{card.match_score}%</Badge>
+                          </div>
+                          <div className="text-[11px] text-slate-500 truncate">{card.job_title}</div>
+                          <div className="flex items-center gap-1.5 flex-wrap mt-0.5">
+                            {card.recruitment_request_id && <span className="font-mono-num text-[10px] font-extrabold text-indigo-700">{card.recruitment_request_id}</span>}
+                            {card.employee_id && <Badge tone="jade">{card.employee_id}</Badge>}
+                            {card.recruiter_name && (
+                              <span className="text-[9.5px] font-bold px-1.5 py-0.5 rounded bg-slate-100 border border-slate-200 text-slate-600">
+                                {card.recruiter_name}
+                              </span>
+                            )}
+                          </div>
+                        </div>
+                      </div>
+
+                      {/* Center: 4-Step Visual Progress Stepper */}
+                      <div className="lg:w-[30%] space-y-1.5">
+                        <div className="grid grid-cols-4 gap-1.5 items-center">
+                          {FLOW_PHASES.map((ph, idx) => {
+                            const done = pIdx >= 0 && idx < pIdx;
+                            const cur = idx === pIdx;
+                            return (
+                              <div key={ph.id} className="space-y-1">
+                                <div
+                                  className="h-2 rounded-full transition-all"
+                                  style={{ backgroundColor: done || cur ? ph.color : '#E2E8F0', opacity: done ? 0.65 : 1 }}
+                                />
+                                <div className={`text-[9px] font-bold truncate ${cur ? 'text-slate-900' : 'text-slate-400'}`}>
+                                  {ph.step} {ph.label.split(' ')[0]}
+                                </div>
+                              </div>
+                            );
+                          })}
+                        </div>
+                        <div className="flex items-center gap-1.5 flex-wrap">
+                          <Badge tone={pIdx === 3 ? 'jade' : pIdx === 2 ? 'saffron' : 'indigo'}>{card.lifecycle_status || card.stageName}</Badge>
+                          {card.round_label && <Badge tone="indigo">{card.round_label}</Badge>}
+                          {card.bgv_status && <Badge tone={card.bgv_status === 'BGV Cleared' ? 'jade' : 'saffron'}>{card.bgv_status}</Badge>}
+                          {card.hrms_active && <Badge tone="jade">HRMS Active</Badge>}
+                        </div>
+                      </div>
+
+                      {/* Right: Direct Contextual Actions */}
+                      <div className="flex items-center gap-1.5 shrink-0 flex-wrap lg:justify-end">
+                        {card.recruitment_request_id && (
+                          <Link to={`/screening?req=${card.recruitment_request_id}`} className="px-2.5 py-1.5 rounded-lg border text-[11px] font-bold bg-indigo-50 text-indigo-800 border-indigo-200 hover:bg-indigo-100 whitespace-nowrap">
+                            Screening
+                          </Link>
+                        )}
+                        {card.employee_id && (
+                          <Link to="/lifecycle-bgv" className="px-2.5 py-1.5 rounded-lg border text-[11px] font-bold bg-sky-50 text-sky-800 border-sky-200 hover:bg-sky-100 whitespace-nowrap">
+                            Docs
+                          </Link>
+                        )}
+                        {card.bgv_status && (
+                          <Link to="/bgv-control" className="px-2.5 py-1.5 rounded-lg border text-[11px] font-bold bg-emerald-50 text-emerald-800 border-emerald-200 hover:bg-emerald-100 whitespace-nowrap">
+                            BGV
+                          </Link>
+                        )}
+                        {card.hrms_active && (
+                          <a href="http://127.0.0.1:5196/" target="_blank" rel="noreferrer" className="px-2.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-bold whitespace-nowrap">
+                            HRMS ↗
+                          </a>
+                        )}
+                        {!card.is_sourced_only && (
+                          <button
+                            type="button"
+                            onClick={() => setMailApp(card)}
+                            className="p-1.5 rounded-lg border hover:opacity-85 shrink-0"
+                            style={{ backgroundColor: 'var(--hs-saffron-soft)', borderColor: 'var(--hs-saffron)', color: 'var(--hs-saffron)' }}
+                            title="Send Email / Offer Letter"
+                          >
+                            <Mail className="w-3.5 h-3.5" />
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </Card>
+        </div>
+      ) : viewMode === 'board' ? (
         <div className="flex gap-4 overflow-x-auto pb-4">
           {columns.map((col: any) => {
             const isOver = hoverStage === col.code;
@@ -1320,50 +1612,95 @@ export const PipelineKanbanPage: React.FC = () => {
                 {col.candidates.map((card: any) => (
                   <Card
                     key={card.id}
-                    className="p-3.5 space-y-2 cursor-grab active:cursor-grabbing hover:shadow-md transition"
+                    className={`p-3.5 space-y-2 transition ${card.is_sourced_only ? '' : 'cursor-grab active:cursor-grabbing'} hover:shadow-md`}
                     style={{ opacity: draggedId === card.id ? 0.45 : 1 }}
                   >
                     <div
-                      draggable
+                      draggable={!card.is_sourced_only}
                       onDragStart={(e) => {
+                        if (card.is_sourced_only) return;
                         setDraggedId(card.id);
                         e.dataTransfer.setData('text/plain', card.id);
                       }}
                       onDragEnd={() => { setDraggedId(null); setHoverStage(null); }}
                       className="space-y-2"
                     >
+                      {card.recruitment_request_id && (
+                        <div className="flex items-center justify-between gap-1.5 flex-wrap">
+                          <span className="font-mono-num text-[10px] font-extrabold text-indigo-700">{card.recruitment_request_id}</span>
+                          <div className="flex items-center gap-1 flex-wrap justify-end">
+                            {card.round_label && (
+                              <span className="text-[9.5px] font-extrabold px-1.5 py-0.5 rounded bg-indigo-50 text-indigo-800 border border-indigo-200">
+                                {card.round_label}{card.round_status ? ` · ${String(card.round_status).replace(/_/g, ' ')}` : ''}
+                              </span>
+                            )}
+                            {card.employee_id && <Badge tone="jade">{card.employee_id}</Badge>}
+                          </div>
+                        </div>
+                      )}
                       <div className="flex justify-between items-start gap-2">
                         <button
                           type="button"
-                          onClick={(e) => { e.stopPropagation(); setViewCandId(card.candidate_id); }}
-                          className="flex items-center gap-1.5 font-bold text-sm text-left hover:underline min-w-0"
+                          onClick={(e) => { e.stopPropagation(); if (card.candidate_id) setViewCandId(card.candidate_id); }}
+                          className="flex items-center gap-2 font-bold text-sm text-left hover:underline min-w-0"
                         >
-                          <GripVertical className="w-3.5 h-3.5 opacity-40 shrink-0" />
+                          {!card.is_sourced_only && <GripVertical className="w-3.5 h-3.5 opacity-40 shrink-0" />}
+                          {card.avatar_url ? (
+                            <img src={card.avatar_url.startsWith('/api/') ? `${API_BASE.replace(/\/api\/v1\/?$/, '')}${card.avatar_url}` : card.avatar_url} alt={card.candidate_name} className="w-6 h-6 rounded-full object-cover object-top border shrink-0" style={{ borderColor: 'var(--hs-border)' }} />
+                          ) : null}
                           <span className="truncate">{card.candidate_name}</span>
                         </button>
                         <Badge tone="orchid">{card.match_score}%</Badge>
                       </div>
-                      <div className="text-[11px]" style={{ color: 'var(--hs-muted)' }}>{card.job_title}</div>
+                      <div className="text-[11px] truncate" style={{ color: 'var(--hs-muted)' }}>{card.job_title}</div>
+                      {(card.lifecycle_status || card.bgv_status || card.hrms_active) && (
+                        <div className="flex flex-wrap gap-1">
+                          {card.lifecycle_status && <Badge tone="indigo">{card.lifecycle_status}</Badge>}
+                          {card.bgv_status && <Badge tone={card.bgv_status === 'BGV Cleared' ? 'jade' : 'saffron'}>{card.bgv_status}</Badge>}
+                          {card.hrms_active && <Badge tone="jade">HRMS Active</Badge>}
+                        </div>
+                      )}
                       <div className="flex flex-wrap gap-1">{(card.skills || []).map((s: string) => <Badge key={s}>{s}</Badge>)}</div>
-                      <div className="flex items-center gap-1.5 mt-1">
-                        <select
-                          value={card.stage}
-                          onChange={(e) => moveMut.mutate({ id: card.id, to_stage: e.target.value })}
-                          className="flex-1 min-w-0 px-2 py-1.5 text-[11px] font-semibold rounded-lg border"
-                          style={{ backgroundColor: 'var(--hs-surface-alt)', borderColor: 'var(--hs-border)' }}
-                        >
-                          {allStages.map((s: any) => <option key={s.code} value={s.code}>Move → {s.name}</option>)}
-                        </select>
-                        <button
-                          type="button"
-                          onClick={(e) => { e.stopPropagation(); setMailApp(card); }}
-                          className="p-1.5 rounded-lg border hover:opacity-85 shrink-0"
-                          style={{ backgroundColor: 'var(--hs-saffron-soft)', borderColor: 'var(--hs-saffron)', color: 'var(--hs-saffron)' }}
-                          title="Send Email / Offer Letter / Annexure / Salary Breakup"
-                        >
-                          <Mail className="w-3.5 h-3.5" />
-                        </button>
-                      </div>
+                      {card.is_sourced_only ? (
+                        <div className="flex items-center justify-between gap-1.5 pt-1 border-t" style={{ borderColor: 'var(--hs-border)' }}>
+                          <span className="text-[10px] font-bold text-emerald-700">Auto-Synced</span>
+                          <div className="flex items-center gap-1">
+                            <Link to={`/screening?req=${card.recruitment_request_id}`} className="px-2 py-1 rounded-lg border text-[10.5px] font-bold bg-indigo-50 text-indigo-800 border-indigo-200 hover:bg-indigo-100">
+                              Screening
+                            </Link>
+                            {card.employee_id && (
+                              <Link to="/lifecycle-bgv" className="px-2 py-1 rounded-lg border text-[10.5px] font-bold bg-emerald-50 text-emerald-800 border-emerald-200 hover:bg-emerald-100">
+                                Docs
+                              </Link>
+                            )}
+                            {card.bgv_status && (
+                              <Link to="/bgv-control" className="px-2 py-1 rounded-lg border text-[10.5px] font-bold bg-slate-50 text-slate-800 border-slate-200 hover:bg-slate-100">
+                                BGV
+                              </Link>
+                            )}
+                          </div>
+                        </div>
+                      ) : (
+                        <div className="flex items-center gap-1.5 mt-1">
+                          <select
+                            value={card.stage}
+                            onChange={(e) => moveMut.mutate({ id: card.id, to_stage: e.target.value })}
+                            className="flex-1 min-w-0 px-2 py-1.5 text-[11px] font-semibold rounded-lg border"
+                            style={{ backgroundColor: 'var(--hs-surface-alt)', borderColor: 'var(--hs-border)' }}
+                          >
+                            {allStages.map((s: any) => <option key={s.code} value={s.code}>Move → {s.name}</option>)}
+                          </select>
+                          <button
+                            type="button"
+                            onClick={(e) => { e.stopPropagation(); setMailApp(card); }}
+                            className="p-1.5 rounded-lg border hover:opacity-85 shrink-0"
+                            style={{ backgroundColor: 'var(--hs-saffron-soft)', borderColor: 'var(--hs-saffron)', color: 'var(--hs-saffron)' }}
+                            title="Send Email / Offer Letter / Annexure / Salary Breakup"
+                          >
+                            <Mail className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      )}
                     </div>
                   </Card>
                 ))}
@@ -1383,28 +1720,46 @@ export const PipelineKanbanPage: React.FC = () => {
               {flatCandidates.map((c: any) => (
                 <tr key={c.id} className="border-b last:border-0" style={{ borderColor: 'var(--hs-border)' }}>
                   <td className="p-4 font-bold">
-                    <button type="button" onClick={() => setViewCandId(c.candidate_id)} className="hover:underline text-left">
+                    <button type="button" onClick={() => c.candidate_id && setViewCandId(c.candidate_id)} className="hover:underline text-left">
                       {c.candidate_name}
                     </button>
+                    {c.recruitment_request_id && (
+                      <div className="text-[10px] font-mono-num text-indigo-700 font-bold">{c.recruitment_request_id}{c.employee_id ? ` · ${c.employee_id}` : ''}</div>
+                    )}
                   </td>
                   <td className="p-4 text-xs">{c.job_title}</td>
-                  <td className="p-4"><Badge tone="saffron">{c.stageName}</Badge></td>
+                  <td className="p-4">
+                    <div className="flex flex-wrap gap-1">
+                      <Badge tone="saffron">{c.lifecycle_status || c.stageName}</Badge>
+                      {c.round_label && <Badge tone="indigo">{c.round_label}</Badge>}
+                      {c.hrms_active && <Badge tone="jade">HRMS</Badge>}
+                    </div>
+                  </td>
                   <td className="p-4"><Badge tone="orchid">{c.match_score}%</Badge></td>
                   <td className="p-4">
-                    <div className="inline-flex items-center gap-1.5">
-                      <select value={c.stage} onChange={(e) => moveMut.mutate({ id: c.id, to_stage: e.target.value })} className="px-2 py-1 text-xs rounded-lg border" style={{ backgroundColor: 'var(--hs-surface-alt)', borderColor: 'var(--hs-border)' }}>
-                        {allStages.map((s: any) => <option key={s.code} value={s.code}>{s.name}</option>)}
-                      </select>
-                      <button
-                        type="button"
-                        onClick={() => setMailApp(c)}
-                        className="inline-flex items-center gap-1 px-2 py-1 rounded-lg border text-[11px] font-bold hover:opacity-85"
-                        style={{ backgroundColor: 'var(--hs-saffron-soft)', borderColor: 'var(--hs-saffron)', color: 'var(--hs-saffron)' }}
-                        title="Send Email / Offer Letter / Annexure / Salary Breakup"
-                      >
-                        <Mail className="w-3.5 h-3.5" /> Mail
-                      </button>
-                    </div>
+                    {c.is_sourced_only ? (
+                      <div className="inline-flex items-center gap-1.5">
+                        <span className="text-[10.5px] font-bold text-emerald-700">Auto-Synced</span>
+                        <Link to={`/screening?req=${c.recruitment_request_id}`} className="px-2 py-1 rounded-lg border text-[11px] font-bold bg-indigo-50 text-indigo-800 border-indigo-200 hover:bg-indigo-100">
+                          Screening →
+                        </Link>
+                      </div>
+                    ) : (
+                      <div className="inline-flex items-center gap-1.5">
+                        <select value={c.stage} onChange={(e) => moveMut.mutate({ id: c.id, to_stage: e.target.value })} className="px-2 py-1 text-xs rounded-lg border" style={{ backgroundColor: 'var(--hs-surface-alt)', borderColor: 'var(--hs-border)' }}>
+                          {allStages.map((s: any) => <option key={s.code} value={s.code}>{s.name}</option>)}
+                        </select>
+                        <button
+                          type="button"
+                          onClick={() => setMailApp(c)}
+                          className="inline-flex items-center gap-1 px-2 py-1 rounded-lg border text-[11px] font-bold hover:opacity-85"
+                          style={{ backgroundColor: 'var(--hs-saffron-soft)', borderColor: 'var(--hs-saffron)', color: 'var(--hs-saffron)' }}
+                          title="Send Email / Offer Letter / Annexure / Salary Breakup"
+                        >
+                          <Mail className="w-3.5 h-3.5" /> Mail
+                        </button>
+                      </div>
+                    )}
                   </td>
                 </tr>
               ))}

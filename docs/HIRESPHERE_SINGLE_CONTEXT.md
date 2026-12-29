@@ -40,15 +40,16 @@
 
 ## 2. Live Local URLs & Seed Credentials
 
-| Service | Base URL | Login URL | Direct Key URLs |
-|---|---|---|---|
-| **Backend API** (FastAPI / Uvicorn) | `http://127.0.0.1:8020` | — | Swagger: `http://127.0.0.1:8020/docs` |
-| **Candidate Marketplace & Studio** | `http://127.0.0.1:5193/` | `http://127.0.0.1:5193/login` | `/jobs`, `/dashboard`, `/applications`, `/profile`, `/resumes`, `/resources`, `/settings` |
-| **Employer Admin / HR & ATS Studio** | `http://127.0.0.1:5194/` | `http://127.0.0.1:5194/login` | `/analytics`, `/jobs`, `/pipeline`, `/team`, `/department-teams`, `/hrms`, `/company`, `/offer-templates` |
-| **Master Super Admin** | `http://127.0.0.1:5195/` | `http://127.0.0.1:5195/login` | `/employers`, `/employers/onboard`, `/jobs`, `/candidates`, `/licenses`, `/monetization`, `/theme` |
-| **Employee HRMS Portal (ESS)** | `http://127.0.0.1:5196/` | `http://127.0.0.1:5196/login` | `/me`, `/profile`, `/attendance`, `/leaves`, `/timesheets`, `/payroll`, `/expenses`, `/okrs`, `/assets`, `/helpdesk`, `/policies` |
+| Service                                    | Base URL                   | Login URL                       | Direct Key URLs                                                                                                                                         |
+| ------------------------------------------ | -------------------------- | ------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Backend API** (FastAPI / Uvicorn)  | `http://127.0.0.1:8020`  | —                              | Swagger: `http://127.0.0.1:8020/docs`                                                                                                                 |
+| **Candidate Marketplace & Studio**   | `http://127.0.0.1:5193/` | `http://127.0.0.1:5193/login` | `/jobs`, `/dashboard`, `/applications`, `/profile`, `/resumes`, `/resources`, `/settings`                                                 |
+| **Employer Admin / HR & ATS Studio** | `http://127.0.0.1:5194/` | `http://127.0.0.1:5194/login` | `/analytics`, `/jobs`, `/pipeline`, `/team`, `/department-teams`, `/hrms`, `/company`, `/offer-templates`                               |
+| **Master Super Admin**               | `http://127.0.0.1:5195/` | `http://127.0.0.1:5195/login` | `/employers`, `/employers/onboard`, `/jobs`, `/candidates`, `/licenses`, `/monetization`, `/theme`                                        |
+| **Employee HRMS Portal (ESS)**       | `http://127.0.0.1:5196/` | `http://127.0.0.1:5196/login` | `/me`, `/profile`, `/attendance`, `/leaves`, `/timesheets`, `/payroll`, `/expenses`, `/okrs`, `/assets`, `/helpdesk`, `/policies` |
 
 **Default local dev password for all seed accounts:** `HireSphere@2026!`
+
 - **Master Super Admin (`MASTER`):** `admin@hiresphere.in`
 - **Moderator (non-Master):** `moderator@hiresphere.in`
 - **Candidate:** `candidate@hiresphere.in`
@@ -67,6 +68,7 @@
 ## 3. Portal Capabilities & Key Routes
 
 ### Candidate Marketplace & Studio (`:5193`)
+
 - `/` — Public job browsing by **tech stack** & **company** with real logos (login required for full job details & applying).
 - `/dashboard` — 4-view switcher (`Bento`, `Minimal`, `Tiles`, `Executive`).
 - `/jobs` — Job search (Split/Grid/Table) with posted date/time + live `"ago"` badge & realigned 3-row detail header.
@@ -77,6 +79,7 @@
 - `/settings` — Outlook-style left-sidebar Settings incl. **personal Theme Preferences** (saved per logged-in candidate; OS light/dark/system sync) + Security/MFA/Sessions/DPDP Privacy.
 
 ### Employer Admin / HR & ATS Studio (`http://127.0.0.1:5194`)
+
 - `/` — Balanced **`Studio`** default Dashboard (`Studio`, `Analytics`, `Minimal`, `Executive`) with split cover/solid-white identity header, 4 KPI tiles, equal-height 3-column velocity/license/launchpad row, and **paginated Top Job Performance** ledger (backend returns all jobs).
 - `/analytics` — Redesigned **Recruitment Analytics** (`Overview`, interactive **`Funnel & Stages`** with step-by-step flow & clickable stage inspector, `Jobs Ledger`, `Team Productivity`), 6-tile KPI strip, fixed `Offer/Stage` chart labels, and searchable/paginated ledgers.
 - `/jobs` & `/jobs/new` — Minimal ledger + full CRUD (`View`, `Edit`, `Publish/Unpublish`, `Duplicate`, `Extend +30d`, `Featured`, `CSV Export`, `Delete`) + **auto-generated Company Code Job Ref IDs** + **plan-aware scheduling**.
@@ -92,6 +95,7 @@
 - *Role Gate:* Non-admin employee roles (`it_admin`, `it_security`, `it_helpdesk`, `hr_ops`, `employee`, `interviewer`) on `:5194` see **only `HRMS`** and are redirected to `/hrms` (with server-side self-service scoping in `GET /api/v1/employers/hrms`).
 
 ### Employee HRMS Portal — Dedicated ESS (`http://127.0.0.1:5196`)
+
 - Standalone MNC **Employee Self-Service (ESS)** portal with animated hero mesh, pulsing live work-timer ring, smooth entrance transitions, and zero ATS/Admin menus.
 - `/login` — Dedicated Employee HRMS sign-in (with link to Employer Admin Portal `http://127.0.0.1:5194/login`).
 - `/me` — **My Dashboard** (Web Clock-In/Out `Office / WFH`, Announcements, Quick Actions, Leave Balances, Holidays, OKR snapshot).
@@ -107,6 +111,7 @@
 - `/policies` — Searchable HR Policy Library & 2026 Holiday Calendar.
 
 ### Master Super Admin Command Center (`http://127.0.0.1:5195`)
+
 - `/` — Real DB platform KPIs + mock data enable/disable switch.
 - `/employers` — Zero-scroll **Employers & Verification Queue** strictly gated by **`MASTER` role + password confirmation modal**. Company detail modal includes **`Overview & Onboarding`**, **`Dept Teams & Access`** (live IT/HR/subteam tree & security permissions), **`HRMS & Employees`** (live employees, password-gated CTC mask, leaves, payroll, expenses, assets, OKRs, tickets), **`Login Credentials`** (Generate/View/Reset/Revoke/Suspend), **`Compliance & Docs`**, **`Team & Org`**, **`Licenses & Billing`**, and **`Hiring & Audit`**.
 - `/employers/onboard` — Dedicated 4-step **Provisioning Studio** (`Identity & Brand`, `HQ/Culture/Legal`, `Owner Account`, `Verify & License`) with live company card preview, checklist, and post-onboarding Login & License Card copy.
@@ -118,25 +123,27 @@
 ## 4. Monetization & Plan Entitlements
 
 Priority resolution in `backend/app/core/entitlements.py`:
+
 1. **Model D — Enterprise Contract** (custom negotiated limits, SSO, API)
 2. **Promotional Free Period** (temporarily unlimited)
 3. **Model A — Paid Subscription** (`free`, `starter`, `professional`, `business`, `enterprise`)
 4. **Model B — Free Mode** (`3` jobs, `2` seats fallback)
 5. **Model C — Pay-Per-Job Credits** (Single ₹1,999 · Featured ₹4,999 · Urgent ₹2,999)
 
-| Plan | Price (INR/USD) | Jobs | Owner (`HS-OWN`) | TA Director (`HS-TAD`) | Recruiter (`HS-REC`) | Schedule Ahead | Max Live Days |
-|---|---|---:|---:|---:|---:|---:|---:|
-| `free` | ₹0 / \$0 | 3 | 1 | 0 | 1 | 7d | 30d |
-| `starter` | ₹4,999 / \$69 | 10 | 1 | 1 | 3 | 14d | 45d |
-| `professional` | ₹14,999 / \$199 | 35 | 2 | 3 | 10 | 30d | 60d |
-| `business` | ₹39,999 / \$499 | 100 | 3 | 7 | 30 | 60d | 90d |
-| `enterprise` | ₹299,999 / \$3,999 | ∞ | ∞ | ∞ | ∞ | 180d | 180d |
+| Plan             | Price (INR/USD)     | Jobs | Owner (`HS-OWN`) | TA Director (`HS-TAD`) | Recruiter (`HS-REC`) | Schedule Ahead | Max Live Days |
+| ---------------- | ------------------- | ---: | -----------------: | -----------------------: | ---------------------: | -------------: | ------------: |
+| `free`         | ₹0 / \$0           |    3 |                  1 |                        0 |                      1 |             7d |           30d |
+| `starter`      | ₹4,999 / \$69      |   10 |                  1 |                        1 |                      3 |            14d |           45d |
+| `professional` | ₹14,999 / \$199    |   35 |                  2 |                        3 |                     10 |            30d |           60d |
+| `business`     | ₹39,999 / \$499    |  100 |                  3 |                        7 |                     30 |            60d |           90d |
+| `enterprise`   | ₹299,999 / \$3,999 |   ∞ |                 ∞ |                       ∞ |                     ∞ |           180d |          180d |
 
 ---
 
 ## 5. Key Storage & Design Decisions (Zero Extra Migrations)
 
 Additional per-user / per-company metadata uses `PlatformSetting`:
+
 - `candidate_theme:{user_id}` — Candidate personal Outlook-style theme override.
 - `candidate_cover:{user_id}` — Candidate profile cover photo URL.
 - `company_cover:{company_id}` — Company profile & dashboard cover image URL.
@@ -162,3 +169,19 @@ Additional per-user / per-company metadata uses `PlatformSetting`:
   - Backend: `cd backend && .venv/bin/pytest tests -v` (**36/36 passed**)
   - Frontends: `cd frontend && npm --workspace=<portal> run typecheck && npm --workspace=<portal> run build` (**0 errors**)
 - Note: Uvicorn runs without `--reload`; restart the backend daemon after Python edits. Do not disturb unrelated host processes on ports `8000` and `5173`.
+
+### **BGV Subteam Members Created (Password for all: `HireSphere@2026!`)**
+
+| Company                         | Code     | BGV Officer            | Login Email                           | Department / Subteam                    |
+| ------------------------------- | -------- | ---------------------- | ------------------------------------- | --------------------------------------- |
+| **KalaVeda Technologies** | `KAL1` | **Pranav Joshi** | `bgv@kalavedatechnologi.example.in` | HR Team / Background Verification (BGV) |
+| **AstraAI Robotics**      | `AST1` | Rohan Kulkarni         | `bgv@astraairoboticsmoc.example.in` | HR Team / Background Verification (BGV) |
+| **FinPulse Labs**         | `FIN1` | Sneha Deshmukh         | `bgv@finpulselabsmock.example.in`   | HR Team / Background Verification (BGV) |
+| **Sahyadri CleanGrid**    | `SAH1` | Tanvi Sharma           | `bgv@sahyadricleangrid.example.in`  | HR Team / Background Verification (BGV) |
+| **SnapThreadz**           | `SNA1` | Karthik Menon          | `bgv@snapthreadzf1e684.example.in`  | HR Team / Background Verification (BGV) |
+| **Snapthreadz**           | `SAN1` | Aditi Verma            | `bgv@sanpthreadz5a03ca.example.in`  | HR Team / Background Verification (BGV) |
+| **VayuPay Financial**     | `VAY1` | Suresh Iyer            | `bgv@vayupayfinancial.example.in`   | HR Team / Background Verification (BGV) |
+| **Verdant Mobility**      | `VER1` | Meghana Reddy          | `bgv@verdantmobilitymoc.example.in` | HR Team / Background Verification (BGV) |
+| **ZetaGrid Cloud**        | `ZET1` | Harshvardhan Nair      | `bgv@zetagridcloudmock.example.in`  | HR Team / Background Verification (BGV) |
+
+### **What Was Wired**

@@ -44,6 +44,27 @@ function buildVars(offer: any): Record<string, string> {
   };
 }
 
+const ALL_14_STAGES = [
+  'Shortlisted',
+  'Recruitment Initiated',
+  'Screening in Progress',
+  'Screening Completed',
+  'Interview Scheduled',
+  'Interview Completed',
+  'Under Evaluation',
+  'Selected',
+  'Rejected',
+  'On Hold',
+  'Cancelled',
+  'Offer Released',
+  'Offer Accepted',
+  'Offer Confirmed',
+] as const;
+
+function normStageKey(s?: string | null): string {
+  return (s || '').toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '');
+}
+
 const MILESTONES = [
   { key: 'applied', label: 'Submitted' },
   { key: 'shortlisted', label: 'Shortlisted' },
@@ -67,10 +88,10 @@ type Selection =
 export const ApplicationsPage: React.FC = () => {
   const { toast } = useToast();
   const qc = useQueryClient();
-  const appsQ = useQuery({ queryKey: ['my-apps'], queryFn: () => api.get('/applications/mine') });
-  const offersQ = useQuery({ queryKey: ['my-offers'], queryFn: () => api.get('/offers') });
+  const appsQ = useQuery({ queryKey: ['my-apps'], queryFn: () => api.get('/applications/mine'), refetchInterval: 15_000, refetchOnWindowFocus: true });
+  const offersQ = useQuery({ queryKey: ['my-offers'], queryFn: () => api.get('/offers'), refetchInterval: 15_000, refetchOnWindowFocus: true });
 
-  const [tab, setTab] = useState<'all' | 'offers' | 'active' | 'closed'>('all');
+  const [tab, setTab] = useState<'all' | 'offers' | 'active' | 'closed' | string>('all');
   const [search, setSearch] = useState('');
   const [selected, setSelected] = useState<Selection>(null);
   const [modalOffer, setModalOffer] = useState<any | null>(null);
@@ -109,18 +130,40 @@ export const ApplicationsPage: React.FC = () => {
   const filteredApps = useMemo(() => {
     const q = search.trim().toLowerCase();
     return apps.filter((a) => {
-      const closed = ['withdrawn', 'rejected', 'offer_rejected', 'closed'].includes(a.status);
+      const closed = ['withdrawn', 'rejected', 'offer_rejected', 'closed', 'cancelled'].includes(normStageKey(a.status));
       if (tab === 'active' && closed) return false;
       if (tab === 'closed' && !closed) return false;
       if (tab === 'offers') return false;
+      if (!['all', 'offers', 'active', 'closed'].includes(tab)) {
+        const want = normStageKey(tab);
+        const curA = normStageKey(a.status);
+        const curL = normStageKey(a.lifecycle_status);
+        const curS = normStageKey(a.current_stage_code);
+        if (curA !== want && curL !== want && curS !== want) return false;
+      }
       if (!q) return true;
       return (
         (a.job_title || '').toLowerCase().includes(q) ||
         (a.company_name || '').toLowerCase().includes(q) ||
-        (a.city || '').toLowerCase().includes(q)
+        (a.city || '').toLowerCase().includes(q) ||
+        (a.recruitment_request_id || '').toLowerCase().includes(q)
       );
     });
   }, [apps, search, tab]);
+
+  const stageCounts = useMemo(() => {
+    const map: Record<string, number> = {};
+    ALL_14_STAGES.forEach((st) => {
+      const want = normStageKey(st);
+      map[st] = apps.filter(
+        (a) =>
+          normStageKey(a.status) === want ||
+          normStageKey(a.lifecycle_status) === want ||
+          normStageKey(a.current_stage_code) === want,
+      ).length;
+    });
+    return map;
+  }, [apps]);
 
   // Auto-select first item so the right reading pane is never empty
   useEffect(() => {
@@ -311,11 +354,37 @@ export const ApplicationsPage: React.FC = () => {
           <input
             value={search}
             onChange={(e) => setSearch(e.target.value)}
-            placeholder="Search role, company, city..."
+            placeholder="Search role, company, city, REQ-ID..."
             className="w-full pl-8 pr-3 py-1.5 text-xs rounded-lg border outline-none"
             style={{ backgroundColor: 'var(--hs-surface-solid)', borderColor: 'var(--hs-border)', color: 'var(--hs-ink)' }}
           />
         </div>
+      </div>
+
+      {/* All 14 Recruitment Stage Tabs */}
+      <div className="flex flex-wrap items-center gap-1.5">
+        {ALL_14_STAGES.map((st) => {
+          const active = tab === st;
+          const cnt = stageCounts[st] || 0;
+          return (
+            <button
+              key={st}
+              type="button"
+              onClick={() => setTab(active ? 'all' : st)}
+              className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full border text-[11px] font-bold transition"
+              style={
+                active
+                  ? { backgroundColor: 'var(--hs-saffron)', color: '#FFFFFF', borderColor: 'transparent' }
+                  : cnt > 0
+                  ? { backgroundColor: 'var(--hs-indigo-soft)', color: 'var(--hs-indigo)', borderColor: 'color-mix(in srgb, var(--hs-indigo) 30%, transparent)' }
+                  : { backgroundColor: 'var(--hs-surface-solid)', color: 'var(--hs-muted)', borderColor: 'var(--hs-border)' }
+              }
+            >
+              <span>{st}</span>
+              <span className="font-mono-num text-[10px] opacity-85">{cnt}</span>
+            </button>
+          );
+        })}
       </div>
 
       {appsQ.isLoading ? (
@@ -384,7 +453,14 @@ export const ApplicationsPage: React.FC = () => {
                       <Badge tone={statusTone(a.status)} dot>{formatLabel(a.status)}</Badge>
                       <span className="font-mono-num text-[10.5px]" style={{ color: 'var(--hs-muted)' }}>{formatAgo(a.created_at)}</span>
                     </div>
-                    <div className="font-bold text-[13px] truncate" style={{ color: 'var(--hs-ink)' }}>{a.job_title}</div>
+                    <div className="flex items-center gap-1.5 min-w-0">
+                      <span className="font-bold text-[13px] truncate" style={{ color: 'var(--hs-ink)' }}>{a.job_title}</span>
+                      {a.recruitment_request_id && (
+                        <span className="font-mono-num text-[9.5px] font-extrabold px-1.5 py-0.5 rounded bg-indigo-50 text-indigo-700 shrink-0">
+                          {a.recruitment_request_id}
+                        </span>
+                      )}
+                    </div>
                     <div className="flex items-center justify-between gap-2 text-[11px]" style={{ color: 'var(--hs-muted)' }}>
                       <span className="truncate">{a.company_name} · {a.city || 'India'}</span>
                       <span className="font-mono-num font-bold shrink-0" style={{ color: 'var(--hs-jade)' }}>{a.match_score}%</span>
@@ -581,7 +657,12 @@ export const ApplicationsPage: React.FC = () => {
                           <Badge tone={statusTone(activeApp.status)} dot>{formatLabel(activeApp.status)}</Badge>
                           <Badge tone="orchid">{activeApp.match_score}% Match Fit</Badge>
                         </div>
-                        <h2 className="text-xl font-extrabold tracking-tight">{activeApp.job_title}</h2>
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <h2 className="text-xl font-extrabold tracking-tight">{activeApp.job_title}</h2>
+                          {activeApp.recruitment_request_id && (
+                            <Badge tone="indigo">{activeApp.recruitment_request_id}</Badge>
+                          )}
+                        </div>
                         <div className="flex items-center gap-3 flex-wrap text-xs" style={{ color: 'var(--hs-muted)' }}>
                           <span className="inline-flex items-center gap-1 font-semibold" style={{ color: 'var(--hs-ink)' }}>
                             <Building2 className="w-3.5 h-3.5 opacity-60" /> {activeApp.company_name}

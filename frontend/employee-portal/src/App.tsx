@@ -1,7 +1,7 @@
 import React from 'react';
 import { Navigate, Route, Routes } from 'react-router-dom';
 import {
-  Banknote, CalendarCheck2, ClipboardList, Clock, Gift, GraduationCap, HelpCircle, Home,
+  Banknote, Briefcase, CalendarCheck2, ClipboardList, Clock, Gift, GraduationCap, HelpCircle, Home,
   Inbox, Laptop, Receipt, Target, Timer, UserCheck,
 } from 'lucide-react';
 import { CompanyLogo, PortalShell, useAuth } from '@hiresphere/shared-ui';
@@ -11,6 +11,8 @@ import {
   MyLeavesPage, MyOkrsPage, MyPayrollPage, MyPoliciesPage, MyProfilePage, MyTimesheetsPage,
 } from './pages/EmployeePortalPages';
 import { MyBenefitsPage, MyInboxPage, MyLearningPage } from './pages/WorkdayPages';
+import { JobRequisitionsPage } from './pages/JobRequisitionsPage';
+import { HrmsHelpBanner } from './components/HrmsHelpBanner';
 
 const EmployeeBrand: React.FC<{ user: any; compact?: boolean }> = ({ user, compact }) => {
   const c = user?.company;
@@ -47,6 +49,7 @@ const ProtectedEmployeeLayout: React.FC<{ children: React.ReactNode }> = ({ chil
     { to: '/benefits', label: 'Benefits & Rewards', group: 'Compensation', icon: <Gift className="w-4 h-4" /> },
     { to: '/expenses', label: 'Expenses & Claims', group: 'Compensation', icon: <Receipt className="w-4 h-4" /> },
     { to: '/okrs', label: 'Goals & OKRs', group: 'Work & Growth', icon: <Target className="w-4 h-4" /> },
+    { to: '/job-requisitions', label: 'Job Requisitions', group: 'Work & Growth', icon: <Briefcase className="w-4 h-4" /> },
     { to: '/learning', label: 'Learning & Certs', group: 'Work & Growth', icon: <GraduationCap className="w-4 h-4" /> },
     { to: '/assets', label: 'My Assets & IT', group: 'Work & Growth', icon: <Laptop className="w-4 h-4" /> },
     { to: '/helpdesk', label: 'Helpdesk & Requests', group: 'Support & Info', icon: <HelpCircle className="w-4 h-4" /> },
@@ -62,6 +65,7 @@ const ProtectedEmployeeLayout: React.FC<{ children: React.ReactNode }> = ({ chil
       brandSlot={<EmployeeBrand user={user} />}
       brandCompactSlot={<EmployeeBrand user={user} compact />}
     >
+      <HrmsHelpBanner />
       {children}
     </PortalShell>
   );
@@ -81,6 +85,7 @@ export default function App() {
       <Route path="/benefits" element={<ProtectedEmployeeLayout><MyBenefitsPage /></ProtectedEmployeeLayout>} />
       <Route path="/expenses" element={<ProtectedEmployeeLayout><MyExpensesPage /></ProtectedEmployeeLayout>} />
       <Route path="/okrs" element={<ProtectedEmployeeLayout><MyOkrsPage /></ProtectedEmployeeLayout>} />
+      <Route path="/job-requisitions" element={<ProtectedEmployeeLayout><JobRequisitionsPage /></ProtectedEmployeeLayout>} />
       <Route path="/learning" element={<ProtectedEmployeeLayout><MyLearningPage /></ProtectedEmployeeLayout>} />
       <Route path="/assets" element={<ProtectedEmployeeLayout><MyAssetsPage /></ProtectedEmployeeLayout>} />
       <Route path="/helpdesk" element={<ProtectedEmployeeLayout><MyHelpdeskPage /></ProtectedEmployeeLayout>} />

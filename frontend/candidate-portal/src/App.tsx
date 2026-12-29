@@ -9,6 +9,7 @@ import { PublicJobsPage } from './pages/PublicJobsPage';
 import { DashboardPage } from './pages/DashboardPage';
 import { JobsPage } from './pages/JobsPage';
 import { ApplicationsPage } from './pages/ApplicationsPage';
+import { CandidateOnboardingPage } from './pages/CandidateOnboardingPage';
 import { ProfilePage } from './pages/CareerProfilePage';
 import { ResumeManagerPage } from './pages/ProfileAndResumePage';
 import {
@@ -17,7 +18,13 @@ import {
 
 const ProtectedLayout: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const { user, loading } = useAuth();
-  const notifQ = useQuery({ queryKey: ['notifs'], queryFn: () => api.get('/notifications'), enabled: !!user });
+  const notifQ = useQuery({
+    queryKey: ['notifs'],
+    queryFn: () => api.get('/notifications'),
+    enabled: !!user,
+    refetchInterval: 15_000,
+    refetchOnWindowFocus: true,
+  });
   if (loading) return <div className="min-h-screen flex items-center justify-center text-sm">Loading HireSphere Studio...</div>;
   if (!user) return <Navigate to="/login" replace />;
 
@@ -44,6 +51,7 @@ export default function App() {
       <Route path="/jobs" element={<ProtectedLayout><JobsPage /></ProtectedLayout>} />
       <Route path="/recommended" element={<ProtectedLayout><RecommendedPage /></ProtectedLayout>} />
       <Route path="/applications" element={<ProtectedLayout><ApplicationsPage /></ProtectedLayout>} />
+      <Route path="/onboarding" element={<ProtectedLayout><CandidateOnboardingPage /></ProtectedLayout>} />
       <Route path="/saved" element={<ProtectedLayout><SavedJobsPage /></ProtectedLayout>} />
       <Route path="/profile" element={<ProtectedLayout><ProfilePage /></ProtectedLayout>} />
       <Route path="/resumes" element={<ProtectedLayout><ResumeManagerPage /></ProtectedLayout>} />

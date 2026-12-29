@@ -10,6 +10,7 @@ from fastapi.responses import Response
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
+from app.candidates.pan_id import ensure_candidate_pan_id, get_candidate_pan_id
 from app.core.ai_engine import extract_resume_intelligence
 from app.core.database import get_db
 from app.core.deps import AuthContext, get_current_auth
@@ -120,6 +121,7 @@ def _serialize_profile(db: Session, cp: CandidateProfile, user_name: str, user_e
         "completion_percentage": cp.completion_percentage,
         "resume_score": cp.resume_score,
         "referral_code": cp.referral_code,
+        "pan_id": get_candidate_pan_id(db, cp.user_id),
         "skills": [{"id": s.id, "name": s.name, "skill_type": s.skill_type, "proficiency": s.proficiency, "years": s.years} for s in cp.skills],
         "experiences": [{"id": e.id, "company_name": e.company_name, "designation": e.designation, "location": e.location, "start_date": e.start_date, "end_date": e.end_date, "is_current": e.is_current, "description": e.description} for e in cp.experiences],
         "education": [{"id": ed.id, "qualification": ed.qualification, "field_of_study": ed.field_of_study, "university": ed.university, "college": ed.college, "passing_year": ed.passing_year, "grade": ed.grade} for ed in cp.education],
@@ -290,6 +292,7 @@ def candidate_dashboard(auth: AuthContext = Depends(get_current_auth), db: Sessi
     db.commit()
     return ok({
         "mock_data_enabled": mock_enabled,
+        "pan_id": ensure_candidate_pan_id(db, auth.user, auth.roles, commit=True),
         "completion_percentage": cp.completion_percentage,
         "resume_score": cp.resume_score,
         "total_applications": len(apps),
@@ -309,6 +312,7 @@ def candidate_dashboard(auth: AuthContext = Depends(get_current_auth), db: Sessi
 @router.get("/profile")
 def get_profile(auth: AuthContext = Depends(get_current_auth), db: Session = Depends(get_db)):
     cp = _get_or_create_profile(db, auth.user.id)
+    ensure_candidate_pan_id(db, auth.user, auth.roles)
     _recompute_completion(db, cp)
     db.commit()
     return ok(_serialize_profile(db, cp, auth.user.full_name, auth.user.email, auth.user.mobile, auth.user.avatar_url))
@@ -317,6 +321,7 @@ def get_profile(auth: AuthContext = Depends(get_current_auth), db: Session = Dep
 @router.put("/profile")
 def update_profile(payload: ProfileUpdateIn, auth: AuthContext = Depends(get_current_auth), db: Session = Depends(get_db)):
     cp = _get_or_create_profile(db, auth.user.id)
+    ensure_candidate_pan_id(db, auth.user, auth.roles)
     for field_name, val in payload.model_dump(exclude_unset=True).items():
         setattr(cp, field_name, val)
     _recompute_completion(db, cp)

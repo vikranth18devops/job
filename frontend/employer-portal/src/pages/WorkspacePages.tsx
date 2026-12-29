@@ -1,13 +1,13 @@
 import React, { useEffect, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import {
-  Building2, CalendarClock, Camera, CheckCircle2, CreditCard, GitFork, ImagePlus, KeyRound,
+  Building2, CalendarClock, Camera, CheckCircle2, CreditCard, Filter, GitFork, ImagePlus, KeyRound,
   LayoutGrid, List, Mail, MapPin, Pencil, Plus, Search, ShieldCheck, Sparkles,
   Trash2, Upload, UserPlus, Users,
 } from 'lucide-react';
 import {
-  api, Badge, Button, Card, CompanyLogo, Input, Modal, PageHeader, ProgressBar, RadialGauge, Select, Textarea, formatLabel, formatSalary, statusTone, useAuth, useToast,
+  api, API_BASE, Badge, Button, Card, CompanyLogo, Input, Modal, PageHeader, ProgressBar, RadialGauge, Select, Textarea, formatLabel, formatSalary, statusTone, useAuth, useToast,
 } from '@hiresphere/shared-ui';
 import { DepartmentsManager } from '../components/DepartmentsManager';
 import { CandidateDetailDrawer } from '../components/CandidateDetailDrawer';
@@ -804,125 +804,936 @@ export const CompanyProfilePage: React.FC = () => {
 export const CandidateSearchPage: React.FC = () => {
   const [q, setQ] = useState('');
   const [city, setCity] = useState('');
+  const [country, setCountry] = useState('');
+  const [employer, setEmployer] = useState('');
+  const [skillInput, setSkillInput] = useState('');
+  const [skillMode, setSkillMode] = useState<'any' | 'all'>('any');
+  const [skillProf, setSkillProf] = useState('');
+  const [minExp, setMinExp] = useState('');
+  const [maxExp, setMaxExp] = useState('');
+  const [maxNotice, setMaxNotice] = useState('');
+  const [qualification, setQualification] = useState('');
+  const [certification, setCertification] = useState('');
+  const [language, setLanguage] = useState('');
+  const [workMode, setWorkMode] = useState('');
+  const [empType, setEmpType] = useState('');
+  const [openRelocate, setOpenRelocate] = useState(false);
+  const [maxSalaryLpa, setMaxSalaryLpa] = useState('');
+  const [minScore, setMinScore] = useState('');
+  const [minCompletion, setMinCompletion] = useState('');
+  const [updatedWithin, setUpdatedWithin] = useState('');
+  const [visibility, setVisibility] = useState('');
+  const [verifiedOnly, setVerifiedOnly] = useState(false);
+  const [featuredOnly, setFeaturedOnly] = useState(false);
+  const [hasResume, setHasResume] = useState(false);
+  const [hasGithub, setHasGithub] = useState(false);
+  const [hasLinkedin, setHasLinkedin] = useState(false);
+  const [excludeApplied, setExcludeApplied] = useState(false);
+  const [sortBy, setSortBy] = useState('score_desc');
+  const [showFilters, setShowFilters] = useState(true);
   const [viewMode, setViewMode] = useState<'grid' | 'table'>('grid');
   const [selectedCandId, setSelectedCandId] = useState<string | null>(null);
+  const [screenCand, setScreenCand] = useState<any>(null);
+  const [screenJobId, setScreenJobId] = useState('');
+  const [screenStage, setScreenStage] = useState('Screening in Progress');
+  const [screenNotePreset, setScreenNotePreset] = useState('We loved your profile! Starting initial screening for this role.');
+  const [screenNote, setScreenNote] = useState('We loved your profile! Starting initial screening for this role.');
+  const [screenInternalPreset, setScreenInternalPreset] = useState('Strong technical skill fit — assign recruiter screening call.');
+  const [screenInternalNote, setScreenInternalNote] = useState('Strong technical skill fit — assign recruiter screening call.');
+  const [lastReqBanner, setLastReqBanner] = useState<{ reqId: string; name: string; stage: string } | null>(null);
+  const [saveModalOpen, setSaveModalOpen] = useState(false);
+  const [customName, setCustomName] = useState('');
+  const [customDesc, setCustomDesc] = useState('');
+  const [activePresetId, setActivePresetId] = useState<string | null>(null);
+  const qc = useQueryClient();
+  const { toast } = useToast();
+  const nav = useNavigate();
+
+  const jobsListQ = useQuery({
+    queryKey: ['emp-jobs-for-screening'],
+    queryFn: () => api.get('/employers/jobs'),
+  });
+  const empJobs: any[] = (jobsListQ.data?.data || []).filter((j: any) => j.status === 'published' || j.status === 'draft');
+
+  const startScreeningMut = useMutation({
+    mutationFn: async () => {
+      const targetJob = empJobs.find((j) => j.id === screenJobId) || empJobs[0];
+      if (!screenCand) throw new Error('No candidate selected');
+      const created = await api.post('/employers/lifecycle/requests', {
+        candidate_name: screenCand.full_name,
+        candidate_email: screenCand.email || `${(screenCand.full_name || 'candidate').toLowerCase().replace(/\s+/g, '.')}@example.in`,
+        job_title: targetJob?.title || screenCand.headline || 'Open Role',
+        remarks: screenNote.trim() || `Profile shortlisted for ${targetJob?.title || 'role'} — screening started.`,
+      });
+      const rec = created.data;
+      if (rec?.id && screenStage && screenStage !== 'Recruitment Initiated') {
+        await api.post(`/employers/lifecycle/requests/${rec.id}/stage`, {
+          status: screenStage,
+          candidate_remarks: screenNote.trim() || `Moved to ${screenStage}.`,
+          internal_remarks: screenInternalNote.trim(),
+        });
+      }
+      return { reqId: rec?.recruitment_request_id, name: screenCand.full_name, stage: screenStage };
+    },
+    onSuccess: (res) => {
+      toast(`Started ${res.stage} for ${res.name} (${res.reqId})! Opening Evaluate → Screening…`, 'success');
+      setLastReqBanner(res);
+      setScreenCand(null);
+      qc.invalidateQueries({ queryKey: ['emp-lifecycle-bgv'] });
+      qc.invalidateQueries({ queryKey: ['cand-lifecycle-me'] });
+      nav(`/screening?req=${encodeURIComponent(res.reqId || '')}`);
+    },
+    onError: (e: any) => toast(e.message || 'Could not start screening', 'error'),
+  });
+
+  const openStartScreening = (cand: any) => {
+    setScreenCand(cand);
+    setScreenJobId(empJobs.find((j) => j.status === 'published')?.id || empJobs[0]?.id || '');
+    setScreenStage('Screening in Progress');
+    setScreenNotePreset('We loved your profile! Starting initial screening for this role.');
+    setScreenNote('We loved your profile! Starting initial screening for this role.');
+    setScreenInternalPreset('Strong technical skill fit — assign recruiter screening call.');
+    setScreenInternalNote('Strong technical skill fit — assign recruiter screening call.');
+  };
+
+  const CANDIDATE_MSG_PRESETS = [
+    'We loved your profile! Starting initial screening for this role.',
+    'Thank you for your interest — our recruiting team is reviewing your experience and will reach out shortly.',
+    'Congratulations! You have been shortlisted. Please watch your portal and email for scheduling details.',
+    'We are initiating your screening call. Please keep your updated resume ready.',
+    'Your profile is moving forward to the Hiring Manager evaluation stage.',
+    '__custom__',
+  ];
+
+  const INTERNAL_REMARK_PRESETS = [
+    'Strong technical skill fit — assign recruiter screening call.',
+    'Matches core stack & notice period — fast-track for HM review.',
+    'Good experience; verify hands-on depth during screening round.',
+    'Check compensation expectations & location/relocation flexibility.',
+    'Strong past employer pedigree — keep high priority.',
+    '__custom__',
+  ];
+
+  const savedFiltersQ = useQuery({
+    queryKey: ['ats-saved-filters'],
+    queryFn: () => api.get('/ats/candidates/saved-filters'),
+  });
+  const savedFilters: any[] = savedFiltersQ.data?.data || [];
+
+  const saveFilterMut = useMutation({
+    mutationFn: () =>
+      api.post('/ats/candidates/saved-filters', {
+        name: customName.trim(),
+        description: customDesc.trim(),
+        filters: {
+          q, city, country, employer, skill: skillInput, skill_mode: skillMode, skill_proficiency: skillProf,
+          min_exp: minExp, max_exp: maxExp, max_notice_days: maxNotice, qualification,
+          certification, language, work_mode: workMode, employment_type: empType,
+          open_to_relocate: openRelocate, expected_salary_max: maxSalaryLpa,
+          min_resume_score: minScore, min_completion: minCompletion, updated_within_days: updatedWithin,
+          visibility, verified_only: verifiedOnly, featured_only: featuredOnly,
+          has_resume: hasResume, has_github: hasGithub, has_linkedin: hasLinkedin,
+          exclude_applied: excludeApplied, sort_by: sortBy,
+        },
+      }),
+    onSuccess: (r) => {
+      toast(r.message || 'Custom filter saved!', 'success');
+      setSaveModalOpen(false);
+      setCustomName('');
+      setCustomDesc('');
+      setActivePresetId(r.data?.id || null);
+      qc.invalidateQueries({ queryKey: ['ats-saved-filters'] });
+    },
+    onError: (e: any) => toast(e.message || 'Could not save filter', 'error'),
+  });
+
+  const deleteFilterMut = useMutation({
+    mutationFn: (id: string) => api.del(`/ats/candidates/saved-filters/${id}`),
+    onSuccess: (r, id) => {
+      toast(r.message || 'Custom filter removed', 'info');
+      if (activePresetId === id) setActivePresetId(null);
+      qc.invalidateQueries({ queryKey: ['ats-saved-filters'] });
+    },
+    onError: (e: any) => toast(e.message || 'Could not delete filter', 'error'),
+  });
+
+  const applySavedFilter = (preset: any) => {
+    const f = preset.filters || {};
+    setQ(f.q || '');
+    setCity(f.city || '');
+    setCountry(f.country || '');
+    setEmployer(f.employer || '');
+    setSkillInput(f.skill || '');
+    setSkillMode(f.skill_mode === 'all' ? 'all' : 'any');
+    setSkillProf(f.skill_proficiency || '');
+    setMinExp(f.min_exp !== undefined && f.min_exp !== null ? String(f.min_exp) : '');
+    setMaxExp(f.max_exp !== undefined && f.max_exp !== null ? String(f.max_exp) : '');
+    setMaxNotice(f.max_notice_days !== undefined && f.max_notice_days !== null ? String(f.max_notice_days) : '');
+    setQualification(f.qualification || '');
+    setCertification(f.certification || '');
+    setLanguage(f.language || '');
+    setWorkMode(f.work_mode || '');
+    setEmpType(f.employment_type || '');
+    setOpenRelocate(!!f.open_to_relocate);
+    setMaxSalaryLpa(f.expected_salary_max ? String(f.expected_salary_max) : '');
+    setMinScore(f.min_resume_score !== undefined && f.min_resume_score !== null ? String(f.min_resume_score) : '');
+    setMinCompletion(f.min_completion ? String(f.min_completion) : '');
+    setUpdatedWithin(f.updated_within_days ? String(f.updated_within_days) : '');
+    setVisibility(f.visibility || '');
+    setVerifiedOnly(!!f.verified_only);
+    setFeaturedOnly(!!f.featured_only);
+    setHasResume(!!f.has_resume);
+    setHasGithub(!!f.has_github);
+    setHasLinkedin(!!f.has_linkedin);
+    setExcludeApplied(!!f.exclude_applied);
+    setSortBy(f.sort_by || 'score_desc');
+    setActivePresetId(preset.id);
+    toast(`Applied filter: ${preset.name}`, 'success');
+  };
+
+  const paramsObj: Record<string, string> = { sort_by: sortBy, skill_mode: skillMode };
+  if (q.trim()) paramsObj.q = q.trim();
+  if (city.trim()) paramsObj.city = city.trim();
+  if (country.trim()) paramsObj.country = country.trim();
+  if (employer.trim()) paramsObj.employer = employer.trim();
+  if (skillInput.trim()) paramsObj.skill = skillInput.trim();
+  if (skillProf) paramsObj.skill_proficiency = skillProf;
+  if (minExp !== '') paramsObj.min_exp = minExp;
+  if (maxExp !== '') paramsObj.max_exp = maxExp;
+  if (maxNotice !== '') paramsObj.max_notice_days = maxNotice;
+  if (qualification) paramsObj.qualification = qualification;
+  if (certification.trim()) paramsObj.certification = certification.trim();
+  if (language.trim()) paramsObj.language = language.trim();
+  if (workMode) paramsObj.work_mode = workMode;
+  if (empType) paramsObj.employment_type = empType;
+  if (openRelocate) paramsObj.open_to_relocate = 'true';
+  if (maxSalaryLpa !== '') paramsObj.expected_salary_max = String(Number(maxSalaryLpa) * 100000);
+  if (minScore !== '') paramsObj.min_resume_score = minScore;
+  if (minCompletion !== '') paramsObj.min_completion = minCompletion;
+  if (updatedWithin !== '') paramsObj.updated_within_days = updatedWithin;
+  if (visibility) paramsObj.visibility = visibility;
+  if (verifiedOnly) paramsObj.verified_only = 'true';
+  if (featuredOnly) paramsObj.featured_only = 'true';
+  if (hasResume) paramsObj.has_resume = 'true';
+  if (hasGithub) paramsObj.has_github = 'true';
+  if (hasLinkedin) paramsObj.has_linkedin = 'true';
+  if (excludeApplied) paramsObj.exclude_applied = 'true';
+
+  const resolveAsset = (url?: string | null) => {
+    if (!url) return null;
+    if (/^https?:\/\//i.test(url) || url.startsWith('data:')) return url;
+    if (url.startsWith('/api/')) return `${API_BASE.replace(/\/api\/v1\/?$/, '')}${url}`;
+    return url;
+  };
+
+  useEffect(() => {
+    const onStorage = (e: StorageEvent) => {
+      if (e.key === 'hs_avatar_changed') {
+        qc.invalidateQueries({ queryKey: ['cand-search'] });
+        qc.invalidateQueries({ queryKey: ['ats-cand-detail'] });
+      }
+    };
+    window.addEventListener('storage', onStorage);
+    return () => window.removeEventListener('storage', onStorage);
+  }, [qc]);
+
+  const qs = new URLSearchParams(paramsObj).toString();
   const resQ = useQuery({
-    queryKey: ['cand-search', q, city],
-    queryFn: () => api.get(`/ats/candidates/search?${new URLSearchParams({ ...(q ? { q } : {}), ...(city ? { city } : {}) }).toString()}`),
+    queryKey: ['cand-search', qs],
+    queryFn: () => api.get(`/ats/candidates/search?${qs}`),
+    refetchOnWindowFocus: true,
   });
   const candidates: any[] = resQ.data?.data || [];
 
+  const activeFilterCount = [
+    city.trim(), country.trim(), employer.trim(), skillInput.trim(), skillProf,
+    minExp, maxExp, maxNotice, qualification, certification.trim(), language.trim(),
+    workMode, empType, openRelocate ? '1' : '', maxSalaryLpa, minScore, minCompletion,
+    updatedWithin, visibility, verifiedOnly ? '1' : '', featuredOnly ? '1' : '',
+    hasResume ? '1' : '', hasGithub ? '1' : '', hasLinkedin ? '1' : '', excludeApplied ? '1' : '',
+  ].filter(Boolean).length;
+
+  const resetAll = () => {
+    setQ(''); setCity(''); setCountry(''); setEmployer(''); setSkillInput(''); setSkillMode('any'); setSkillProf('');
+    setMinExp(''); setMaxExp(''); setMaxNotice(''); setQualification(''); setCertification(''); setLanguage('');
+    setWorkMode(''); setEmpType(''); setOpenRelocate(false); setMaxSalaryLpa('');
+    setMinScore(''); setMinCompletion(''); setUpdatedWithin(''); setVisibility('');
+    setVerifiedOnly(false); setFeaturedOnly(false); setHasResume(false); setHasGithub(false);
+    setHasLinkedin(false); setExcludeApplied(false); setSortBy('score_desc');
+    setActivePresetId(null);
+  };
+
+  const toggleQuickSkill = (sk: string) => {
+    const parts = skillInput.split(',').map((s) => s.trim()).filter(Boolean);
+    const exists = parts.some((p) => p.toLowerCase() === sk.toLowerCase());
+    const next = exists ? parts.filter((p) => p.toLowerCase() !== sk.toLowerCase()) : [...parts, sk];
+    setSkillInput(next.join(', '));
+  };
+
+  const POPULAR_SKILLS = ['QA Automation', 'Playwright', 'Selenium', 'React', 'TypeScript', 'Python', 'FastAPI', 'AWS', 'Kubernetes', 'Machine Learning', 'SQL'];
+  const QUICK_CITIES = ['Hyderabad', 'Bengaluru', 'Mumbai', 'Pune', 'Chennai', 'Remote'];
+
   return (
-    <div className="space-y-5 w-full">
+    <div className="space-y-4 w-full">
       <header className="flex flex-col sm:flex-row sm:items-end justify-between gap-3">
         <div>
           <div className="text-[11px] font-bold uppercase tracking-wider" style={{ color: 'var(--hs-saffron)' }}>Talent Discovery</div>
           <h1 className="text-2xl font-extrabold tracking-tight" style={{ color: 'var(--hs-ink)' }}>Candidate Search</h1>
-          <p className="text-xs mt-0.5" style={{ color: 'var(--hs-muted)' }}>Privacy-preserving directory — private profiles are never exposed.</p>
+          <p className="text-xs mt-0.5" style={{ color: 'var(--hs-muted)' }}>
+            Filter by skills (ANY/ALL), experience, notice period, location, qualification, resume score &amp; verification status.
+          </p>
         </div>
-        <div className="inline-flex rounded-lg p-0.5 border shrink-0" style={{ backgroundColor: 'var(--hs-surface-alt)', borderColor: 'var(--hs-border)' }}>
-          <button type="button" onClick={() => setViewMode('grid')} className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-[11px] font-bold" style={viewMode === 'grid' ? { backgroundColor: 'var(--hs-surface-solid)', color: 'var(--hs-ink)' } : { color: 'var(--hs-muted)' }}>
-            <LayoutGrid className="w-3.5 h-3.5" /> Cards
+        <div className="flex items-center gap-2 flex-wrap shrink-0">
+          <button
+            type="button"
+            onClick={() => setSaveModalOpen(true)}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border text-xs font-bold transition hover:opacity-90"
+            style={{ backgroundColor: 'var(--hs-saffron)', borderColor: 'transparent', color: '#FFFFFF' }}
+          >
+            <Plus className="w-3.5 h-3.5" /> Save Custom Filter
           </button>
-          <button type="button" onClick={() => setViewMode('table')} className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-[11px] font-bold" style={viewMode === 'table' ? { backgroundColor: 'var(--hs-surface-solid)', color: 'var(--hs-ink)' } : { color: 'var(--hs-muted)' }}>
-            <List className="w-3.5 h-3.5" /> Table
+          <button
+            type="button"
+            onClick={() => setShowFilters((v) => !v)}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border text-xs font-bold transition"
+            style={{ backgroundColor: showFilters ? 'var(--hs-saffron-soft)' : 'var(--hs-surface-solid)', borderColor: showFilters ? 'var(--hs-saffron)' : 'var(--hs-border)', color: 'var(--hs-ink)' }}
+          >
+            <Filter className="w-3.5 h-3.5" /> Filters {activeFilterCount > 0 && `(${activeFilterCount})`}
           </button>
+          <select
+            value={sortBy}
+            onChange={(e) => setSortBy(e.target.value)}
+            className="px-2.5 py-1.5 rounded-lg border text-xs font-bold outline-none"
+            style={{ backgroundColor: 'var(--hs-surface-solid)', borderColor: 'var(--hs-border)', color: 'var(--hs-ink)' }}
+          >
+            <option value="score_desc">Sort: Resume Score ↓</option>
+            <option value="exp_desc">Sort: Experience ↓</option>
+            <option value="exp_asc">Sort: Experience ↑</option>
+            <option value="notice_asc">Sort: Notice Period ↑</option>
+            <option value="recent">Sort: Recently Updated</option>
+          </select>
+          <div className="inline-flex rounded-lg p-0.5 border shrink-0" style={{ backgroundColor: 'var(--hs-surface-alt)', borderColor: 'var(--hs-border)' }}>
+            <button type="button" onClick={() => setViewMode('grid')} className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-[11px] font-bold" style={viewMode === 'grid' ? { backgroundColor: 'var(--hs-surface-solid)', color: 'var(--hs-ink)' } : { color: 'var(--hs-muted)' }}>
+              <LayoutGrid className="w-3.5 h-3.5" /> Cards
+            </button>
+            <button type="button" onClick={() => setViewMode('table')} className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-[11px] font-bold" style={viewMode === 'table' ? { backgroundColor: 'var(--hs-surface-solid)', color: 'var(--hs-ink)' } : { color: 'var(--hs-muted)' }}>
+              <List className="w-3.5 h-3.5" /> Table
+            </button>
+          </div>
         </div>
       </header>
 
-      <Card className="p-3 grid sm:grid-cols-12 gap-2.5 items-center">
-        <div className="sm:col-span-6 relative">
-          <Search className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2" style={{ color: 'var(--hs-muted)' }} />
-          <input
-            value={q}
-            onChange={(e) => setQ(e.target.value)}
-            placeholder="Search skill, role, or headline..."
-            className="w-full pl-9 pr-3 py-2 text-xs rounded-xl border outline-none"
-            style={{ backgroundColor: 'var(--hs-surface-alt)', borderColor: 'var(--hs-border)', color: 'var(--hs-ink)' }}
-          />
+      {/* Top Search & Recruiter Quick Presets */}
+      <Card className="p-3 space-y-2.5">
+        <div className="grid sm:grid-cols-12 gap-2.5 items-center">
+          <div className="sm:col-span-9 relative">
+            <Search className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2" style={{ color: 'var(--hs-muted)' }} />
+            <input
+              value={q}
+              onChange={(e) => setQ(e.target.value)}
+              placeholder="Search candidate name, skill, role, employer, or headline..."
+              className="w-full pl-9 pr-3 py-2 text-xs rounded-xl border outline-none"
+              style={{ backgroundColor: 'var(--hs-surface-alt)', borderColor: 'var(--hs-border)', color: 'var(--hs-ink)' }}
+            />
+          </div>
+          <div className="sm:col-span-3 flex items-center justify-end gap-2">
+            <span className="text-xs font-mono-num font-bold" style={{ color: 'var(--hs-muted)' }}>
+              {candidates.length} match(es)
+            </span>
+            {(q || activeFilterCount > 0) && (
+              <button type="button" onClick={resetAll} className="text-[11px] font-bold underline" style={{ color: 'var(--hs-saffron)' }}>
+                Reset All
+              </button>
+            )}
+          </div>
         </div>
-        <div className="sm:col-span-4 relative">
-          <MapPin className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2" style={{ color: 'var(--hs-muted)' }} />
-          <input
-            value={city}
-            onChange={(e) => setCity(e.target.value)}
-            placeholder="Filter by city..."
-            className="w-full pl-9 pr-3 py-2 text-xs rounded-xl border outline-none"
-            style={{ backgroundColor: 'var(--hs-surface-alt)', borderColor: 'var(--hs-border)', color: 'var(--hs-ink)' }}
-          />
-        </div>
-        <div className="sm:col-span-2 text-right text-xs font-mono-num font-bold pr-1" style={{ color: 'var(--hs-muted)' }}>
-          {candidates.length} profile(s)
+
+        <div className="flex items-center gap-1.5 flex-wrap text-[11px]">
+          <span className="font-bold mr-1" style={{ color: 'var(--hs-muted)' }}>Team Saved Filters:</span>
+          <button type="button" onClick={resetAll} className="px-2.5 py-1 rounded-full border font-semibold hover:opacity-80" style={{ backgroundColor: activeFilterCount === 0 && !q && !activePresetId ? 'var(--hs-ink)' : 'var(--hs-surface-alt)', color: activeFilterCount === 0 && !q && !activePresetId ? '#fff' : 'var(--hs-ink)', borderColor: 'var(--hs-border)' }}>
+            All Candidates
+          </button>
+          {savedFilters.map((sf) => {
+            const active = activePresetId === sf.id;
+            return (
+              <span
+                key={sf.id}
+                className="inline-flex items-center rounded-full border overflow-hidden transition"
+                style={{
+                  backgroundColor: active ? 'var(--hs-indigo-soft)' : 'var(--hs-surface-alt)',
+                  borderColor: active ? 'var(--hs-indigo)' : 'var(--hs-border)',
+                  color: active ? 'var(--hs-indigo)' : 'var(--hs-ink)',
+                }}
+                title={sf.description ? `${sf.description} (by ${sf.created_by})` : `Saved by ${sf.created_by}`}
+              >
+                <button
+                  type="button"
+                  onClick={() => applySavedFilter(sf)}
+                  className="px-2.5 py-1 font-bold hover:opacity-80"
+                >
+                  {sf.name}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => deleteFilterMut.mutate(sf.id)}
+                  className="pr-2 pl-1 py-1 opacity-60 hover:opacity-100 hover:text-rose-600"
+                  title="Remove saved filter"
+                >
+                  ×
+                </button>
+              </span>
+            );
+          })}
         </div>
       </Card>
 
-      {viewMode === 'grid' ? (
-        <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-4">
-          {candidates.map((c: any) => (
-            <Card key={c.id} hover onClick={() => setSelectedCandId(c.id)} className="p-4 flex flex-col justify-between gap-3">
-              <div className="space-y-2.5">
-                <div className="flex items-start justify-between gap-2">
-                  <div className="flex items-center gap-2.5 min-w-0">
-                    <div className="w-9 h-9 rounded-full flex items-center justify-center text-xs font-extrabold text-white shrink-0" style={{ background: 'linear-gradient(135deg, var(--hs-saffron), var(--hs-orchid))' }}>
-                      {(c.full_name || 'C').slice(0, 2).toUpperCase()}
-                    </div>
-                    <div className="min-w-0">
-                      <h3 className="font-bold text-sm truncate" style={{ color: 'var(--hs-ink)' }}>{c.full_name}</h3>
-                      <div className="text-[11px] truncate" style={{ color: 'var(--hs-muted)' }}>{c.city} · {c.total_experience_years} yrs</div>
-                    </div>
-                  </div>
-                  <Badge tone="jade">{c.resume_score}/100</Badge>
-                </div>
-                <p className="text-xs line-clamp-2" style={{ color: 'var(--hs-muted)' }}>{c.headline || 'Open to relevant opportunities'}</p>
-                <div className="flex flex-wrap gap-1">
-                  {(c.skills || []).slice(0, 5).map((s: string) => (
-                    <span key={s} className="text-[10.5px] font-medium px-2 py-0.5 rounded-md" style={{ backgroundColor: 'var(--hs-surface-alt)', color: 'var(--hs-ink)' }}>{s}</span>
-                  ))}
-                  {(c.skills || []).length > 5 && <span className="text-[10px] font-semibold px-1.5 py-0.5" style={{ color: 'var(--hs-muted)' }}>+{c.skills.length - 5}</span>}
-                </div>
-              </div>
-              <div className="pt-2 border-t flex items-center justify-between text-[11px]" style={{ borderColor: 'var(--hs-border)', color: 'var(--hs-muted)' }}>
-                <span>Notice: <strong style={{ color: 'var(--hs-ink)' }}>{c.notice_period_days}d</strong></span>
-                <span className="font-bold" style={{ color: 'var(--hs-saffron)' }}>View Full Profile →</span>
-              </div>
-            </Card>
-          ))}
-        </div>
-      ) : (
-        <Card className="p-0 overflow-hidden">
-          <div className="overflow-x-auto">
-            <table className="w-full text-xs text-left">
-              <thead>
-                <tr className="border-b uppercase text-[10.5px]" style={{ borderColor: 'var(--hs-border)', color: 'var(--hs-muted)', backgroundColor: 'var(--hs-surface-alt)' }}>
-                  <th className="px-4 py-2.5">Candidate</th>
-                  <th className="px-4 py-2.5">Location &amp; Exp</th>
-                  <th className="px-4 py-2.5">Top Skills</th>
-                  <th className="px-4 py-2.5 text-center">Notice</th>
-                  <th className="px-4 py-2.5 text-right">Resume Score</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y" style={{ borderColor: 'var(--hs-border)' }}>
-                {candidates.map((c: any) => (
-                  <tr key={c.id} onClick={() => setSelectedCandId(c.id)} className="hover:bg-black/[0.03] cursor-pointer">
-                    <td className="px-4 py-2.5">
-                      <div className="font-bold hover:underline" style={{ color: 'var(--hs-ink)' }}>{c.full_name}</div>
-                      <div className="text-[11px] truncate max-w-[260px]" style={{ color: 'var(--hs-muted)' }}>{c.headline}</div>
-                    </td>
-                    <td className="px-4 py-2.5 whitespace-nowrap">{c.city} · {c.total_experience_years} yrs</td>
-                    <td className="px-4 py-2.5">
-                      <div className="flex flex-wrap gap-1">{(c.skills || []).slice(0, 4).map((s: string) => <Badge key={s}>{s}</Badge>)}</div>
-                    </td>
-                    <td className="px-4 py-2.5 text-center font-mono-num">{c.notice_period_days}d</td>
-                    <td className="px-4 py-2.5 text-right"><Badge tone="jade">{c.resume_score}/100</Badge></td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
+      {/* Success Banner after initiating screening */}
+      {lastReqBanner && (
+        <div
+          className="rounded-xl border px-4 py-2.5 flex items-center justify-between gap-3 text-xs"
+          style={{ backgroundColor: 'var(--hs-jade-soft)', borderColor: 'var(--hs-jade)', color: 'var(--hs-ink)' }}
+        >
+          <div className="flex items-center gap-2 flex-wrap">
+            <CheckCircle2 className="w-4 h-4 shrink-0" style={{ color: 'var(--hs-jade)' }} />
+            <span>
+              <strong>{lastReqBanner.name}</strong> moved to <strong>{lastReqBanner.stage}</strong> · Request ID{' '}
+              <span className="font-mono-num font-extrabold">{lastReqBanner.reqId}</span> (synced to Candidate Portal).
+            </span>
           </div>
-        </Card>
+          <div className="flex items-center gap-2 shrink-0">
+            <Link to="/lifecycle-bgv" className="font-bold underline" style={{ color: 'var(--hs-jade)' }}>
+              Open Onboarding &amp; BGV →
+            </Link>
+            <button type="button" onClick={() => setLastReqBanner(null)} className="opacity-60 hover:opacity-100 font-bold">×</button>
+          </div>
+        </div>
       )}
 
-      <CandidateDetailDrawer candidateId={selectedCandId} onClose={() => setSelectedCandId(null)} />
+      <div className={`grid gap-4 items-start ${showFilters ? 'lg:grid-cols-12' : 'grid-cols-1'}`}>
+        {/* Recruiter Filter Rail */}
+        {showFilters && (
+          <aside className="lg:col-span-3 lg:sticky lg:top-20">
+            <Card className="p-4 space-y-4 text-xs">
+              <div className="flex items-center justify-between">
+                <span className="font-extrabold inline-flex items-center gap-1.5" style={{ color: 'var(--hs-ink)' }}>
+                  <Filter className="w-3.5 h-3.5" style={{ color: 'var(--hs-saffron)' }} /> Refine Candidates
+                </span>
+                {activeFilterCount > 0 && (
+                  <button type="button" onClick={resetAll} className="text-[11px] font-bold hover:underline" style={{ color: 'var(--hs-saffron)' }}>
+                    Clear ({activeFilterCount})
+                  </button>
+                )}
+              </div>
+
+              {/* Location */}
+              <div className="space-y-1.5">
+                <label className="text-[10.5px] font-bold uppercase tracking-wider block" style={{ color: 'var(--hs-muted)' }}>Location / City</label>
+                <div className="relative">
+                  <MapPin className="w-3.5 h-3.5 absolute left-2.5 top-1/2 -translate-y-1/2" style={{ color: 'var(--hs-muted)' }} />
+                  <input value={city} onChange={(e) => setCity(e.target.value)} placeholder="e.g. Hyderabad, Bengaluru" className="w-full pl-8 pr-2.5 py-1.5 rounded-lg border outline-none" style={{ backgroundColor: 'var(--hs-surface-alt)', borderColor: 'var(--hs-border)', color: 'var(--hs-ink)' }} />
+                </div>
+                <div className="flex flex-wrap gap-1 pt-0.5">
+                  {QUICK_CITIES.map((ct) => (
+                    <button key={ct} type="button" onClick={() => setCity(city === ct ? '' : ct)} className="px-2 py-0.5 rounded-md border text-[10px] font-semibold" style={{ backgroundColor: city === ct ? 'var(--hs-saffron-soft)' : 'transparent', borderColor: city === ct ? 'var(--hs-saffron)' : 'var(--hs-border)', color: 'var(--hs-ink)' }}>
+                      {ct}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {/* Multi-Skill Filter */}
+              <div className="space-y-1.5 pt-3 border-t" style={{ borderColor: 'var(--hs-border)' }}>
+                <div className="flex items-center justify-between">
+                  <label className="text-[10.5px] font-bold uppercase tracking-wider" style={{ color: 'var(--hs-muted)' }}>Skills (comma-sep)</label>
+                  <div className="inline-flex rounded-md border overflow-hidden text-[10px] font-bold" style={{ borderColor: 'var(--hs-border)' }}>
+                    <button type="button" onClick={() => setSkillMode('any')} className="px-1.5 py-0.5" style={{ backgroundColor: skillMode === 'any' ? 'var(--hs-ink)' : 'transparent', color: skillMode === 'any' ? '#fff' : 'var(--hs-muted)' }}>ANY</button>
+                    <button type="button" onClick={() => setSkillMode('all')} className="px-1.5 py-0.5" style={{ backgroundColor: skillMode === 'all' ? 'var(--hs-ink)' : 'transparent', color: skillMode === 'all' ? '#fff' : 'var(--hs-muted)' }}>ALL</button>
+                  </div>
+                </div>
+                <input value={skillInput} onChange={(e) => setSkillInput(e.target.value)} placeholder="Playwright, Selenium, AWS" className="w-full px-2.5 py-1.5 rounded-lg border outline-none" style={{ backgroundColor: 'var(--hs-surface-alt)', borderColor: 'var(--hs-border)', color: 'var(--hs-ink)' }} />
+                <div className="flex flex-wrap gap-1 pt-0.5">
+                  {POPULAR_SKILLS.map((sk) => {
+                    const active = skillInput.split(',').map((s) => s.trim().toLowerCase()).includes(sk.toLowerCase());
+                    return (
+                      <button key={sk} type="button" onClick={() => toggleQuickSkill(sk)} className="px-2 py-0.5 rounded-md border text-[10px] font-semibold" style={{ backgroundColor: active ? 'var(--hs-indigo-soft)' : 'transparent', borderColor: active ? 'var(--hs-indigo)' : 'var(--hs-border)', color: active ? 'var(--hs-indigo)' : 'var(--hs-muted)' }}>
+                        {sk}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Experience Range */}
+              <div className="space-y-1.5 pt-3 border-t" style={{ borderColor: 'var(--hs-border)' }}>
+                <label className="text-[10.5px] font-bold uppercase tracking-wider block" style={{ color: 'var(--hs-muted)' }}>Experience (Years)</label>
+                <div className="grid grid-cols-2 gap-2">
+                  <input type="number" min={0} placeholder="Min" value={minExp} onChange={(e) => setMinExp(e.target.value)} className="w-full px-2.5 py-1.5 rounded-lg border outline-none font-mono-num" style={{ backgroundColor: 'var(--hs-surface-alt)', borderColor: 'var(--hs-border)' }} />
+                  <input type="number" min={0} placeholder="Max" value={maxExp} onChange={(e) => setMaxExp(e.target.value)} className="w-full px-2.5 py-1.5 rounded-lg border outline-none font-mono-num" style={{ backgroundColor: 'var(--hs-surface-alt)', borderColor: 'var(--hs-border)' }} />
+                </div>
+              </div>
+
+              {/* Notice Period */}
+              <div className="space-y-1.5 pt-3 border-t" style={{ borderColor: 'var(--hs-border)' }}>
+                <label className="text-[10.5px] font-bold uppercase tracking-wider block" style={{ color: 'var(--hs-muted)' }}>Max Notice Period</label>
+                <div className="grid grid-cols-3 gap-1">
+                  {[
+                    { v: '', l: 'Any' },
+                    { v: '0', l: 'Imm.' },
+                    { v: '15', l: '≤15d' },
+                    { v: '30', l: '≤30d' },
+                    { v: '60', l: '≤60d' },
+                    { v: '90', l: '≤90d' },
+                  ].map((np) => (
+                    <button key={np.l} type="button" onClick={() => setMaxNotice(np.v)} className="py-1 rounded-lg border text-[10.5px] font-bold" style={{ backgroundColor: maxNotice === np.v ? 'var(--hs-saffron)' : 'var(--hs-surface-alt)', color: maxNotice === np.v ? '#fff' : 'var(--hs-ink)', borderColor: 'transparent' }}>
+                      {np.l}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {/* Qualification & Resume Score */}
+              <div className="grid grid-cols-2 gap-2 pt-3 border-t" style={{ borderColor: 'var(--hs-border)' }}>
+                <label className="space-y-1">
+                  <span className="text-[10px] font-bold uppercase tracking-wider block" style={{ color: 'var(--hs-muted)' }}>Qualification</span>
+                  <select value={qualification} onChange={(e) => setQualification(e.target.value)} className="w-full px-2 py-1.5 rounded-lg border outline-none font-semibold" style={{ backgroundColor: 'var(--hs-surface-alt)', borderColor: 'var(--hs-border)' }}>
+                    <option value="">Any</option>
+                    <option value="B.Tech">B.Tech</option>
+                    <option value="M.Tech">M.Tech</option>
+                    <option value="MCA">MCA</option>
+                    <option value="MBA">MBA</option>
+                    <option value="B.Sc">B.Sc</option>
+                  </select>
+                </label>
+                <label className="space-y-1">
+                  <span className="text-[10px] font-bold uppercase tracking-wider block" style={{ color: 'var(--hs-muted)' }}>Min Score</span>
+                  <select value={minScore} onChange={(e) => setMinScore(e.target.value)} className="w-full px-2 py-1.5 rounded-lg border outline-none font-semibold" style={{ backgroundColor: 'var(--hs-surface-alt)', borderColor: 'var(--hs-border)' }}>
+                    <option value="">Any</option>
+                    <option value="70">70+</option>
+                    <option value="80">80+</option>
+                    <option value="85">85+</option>
+                    <option value="90">90+</option>
+                  </select>
+                </label>
+              </div>
+
+              {/* Visibility, Quality & Sourcing Toggles */}
+              <div className="space-y-2.5 pt-3 border-t" style={{ borderColor: 'var(--hs-border)' }}>
+                <div className="text-[10.5px] font-bold uppercase tracking-wider" style={{ color: 'var(--hs-muted)' }}>Country, Employer &amp; Certs</div>
+                <div className="grid grid-cols-2 gap-1.5">
+                  <input value={country} onChange={(e) => setCountry(e.target.value)} placeholder="Country (India)" className="px-2 py-1.5 rounded-lg border outline-none" style={{ backgroundColor: 'var(--hs-surface-alt)', borderColor: 'var(--hs-border)' }} />
+                  <input value={language} onChange={(e) => setLanguage(e.target.value)} placeholder="Language (Telugu)" className="px-2 py-1.5 rounded-lg border outline-none" style={{ backgroundColor: 'var(--hs-surface-alt)', borderColor: 'var(--hs-border)' }} />
+                </div>
+                <input value={employer} onChange={(e) => setEmployer(e.target.value)} placeholder="Current / Past Company…" className="w-full px-2.5 py-1.5 rounded-lg border outline-none" style={{ backgroundColor: 'var(--hs-surface-alt)', borderColor: 'var(--hs-border)' }} />
+                <input value={certification} onChange={(e) => setCertification(e.target.value)} placeholder="Certification (ISTQB, AWS…)" className="w-full px-2.5 py-1.5 rounded-lg border outline-none" style={{ backgroundColor: 'var(--hs-surface-alt)', borderColor: 'var(--hs-border)' }} />
+              </div>
+
+              {/* Skill Proficiency & Job Preferences */}
+              <div className="space-y-2 pt-3 border-t" style={{ borderColor: 'var(--hs-border)' }}>
+                <div className="text-[10.5px] font-bold uppercase tracking-wider" style={{ color: 'var(--hs-muted)' }}>Proficiency &amp; Preferences</div>
+                <div className="grid grid-cols-2 gap-1.5">
+                  <select value={skillProf} onChange={(e) => setSkillProf(e.target.value)} className="px-2 py-1.5 rounded-lg border outline-none font-semibold" style={{ backgroundColor: 'var(--hs-surface-alt)', borderColor: 'var(--hs-border)' }}>
+                    <option value="">Any Level</option>
+                    <option value="expert">Expert</option>
+                    <option value="advanced">Advanced</option>
+                    <option value="intermediate">Intermediate</option>
+                    <option value="beginner">Beginner</option>
+                  </select>
+                  <select value={workMode} onChange={(e) => setWorkMode(e.target.value)} className="px-2 py-1.5 rounded-lg border outline-none font-semibold" style={{ backgroundColor: 'var(--hs-surface-alt)', borderColor: 'var(--hs-border)' }}>
+                    <option value="">Any Mode</option>
+                    <option value="remote">Remote</option>
+                    <option value="hybrid">Hybrid</option>
+                    <option value="office">On-Site</option>
+                  </select>
+                  <select value={empType} onChange={(e) => setEmpType(e.target.value)} className="px-2 py-1.5 rounded-lg border outline-none font-semibold" style={{ backgroundColor: 'var(--hs-surface-alt)', borderColor: 'var(--hs-border)' }}>
+                    <option value="">Any Type</option>
+                    <option value="full_time">Full-Time</option>
+                    <option value="contract">Contract</option>
+                    <option value="part_time">Part-Time</option>
+                    <option value="internship">Internship</option>
+                  </select>
+                  <input type="number" min={0} placeholder="Max CTC (L)" value={maxSalaryLpa} onChange={(e) => setMaxSalaryLpa(e.target.value)} className="px-2 py-1.5 rounded-lg border outline-none font-mono-num" style={{ backgroundColor: 'var(--hs-surface-alt)', borderColor: 'var(--hs-border)' }} />
+                </div>
+                <div className="grid grid-cols-2 gap-1.5">
+                  <select value={minCompletion} onChange={(e) => setMinCompletion(e.target.value)} className="px-2 py-1.5 rounded-lg border outline-none font-semibold" style={{ backgroundColor: 'var(--hs-surface-alt)', borderColor: 'var(--hs-border)' }}>
+                    <option value="">Any Profile %</option>
+                    <option value="70">Profile 70%+</option>
+                    <option value="90">Profile 90%+</option>
+                    <option value="100">100% Complete</option>
+                  </select>
+                  <select value={updatedWithin} onChange={(e) => setUpdatedWithin(e.target.value)} className="px-2 py-1.5 rounded-lg border outline-none font-semibold" style={{ backgroundColor: 'var(--hs-surface-alt)', borderColor: 'var(--hs-border)' }}>
+                    <option value="">Updated Any Time</option>
+                    <option value="7">Last 7 Days</option>
+                    <option value="15">Last 15 Days</option>
+                    <option value="30">Last 30 Days</option>
+                    <option value="90">Last 90 Days</option>
+                  </select>
+                </div>
+              </div>
+
+              <div className="space-y-1.5 pt-3 border-t" style={{ borderColor: 'var(--hs-border)' }}>
+                <select value={visibility} onChange={(e) => setVisibility(e.target.value)} className="w-full px-2.5 py-1.5 rounded-lg border outline-none font-semibold" style={{ backgroundColor: 'var(--hs-surface-alt)', borderColor: 'var(--hs-border)' }}>
+                  <option value="">All Visible Profiles</option>
+                  <option value="public">Public Profiles Only</option>
+                  <option value="recruiters_only">Recruiters-Only Profiles</option>
+                </select>
+                <div className="grid grid-cols-2 gap-1.5 pt-1 text-[11px] font-semibold">
+                  <label className="inline-flex items-center gap-1.5 cursor-pointer"><input type="checkbox" checked={verifiedOnly} onChange={(e) => setVerifiedOnly(e.target.checked)} /> Verified</label>
+                  <label className="inline-flex items-center gap-1.5 cursor-pointer"><input type="checkbox" checked={featuredOnly} onChange={(e) => setFeaturedOnly(e.target.checked)} /> Featured</label>
+                  <label className="inline-flex items-center gap-1.5 cursor-pointer"><input type="checkbox" checked={openRelocate} onChange={(e) => setOpenRelocate(e.target.checked)} /> Relocate</label>
+                  <label className="inline-flex items-center gap-1.5 cursor-pointer"><input type="checkbox" checked={hasResume} onChange={(e) => setHasResume(e.target.checked)} /> Has Resume</label>
+                  <label className="inline-flex items-center gap-1.5 cursor-pointer"><input type="checkbox" checked={hasGithub} onChange={(e) => setHasGithub(e.target.checked)} /> GitHub</label>
+                  <label className="inline-flex items-center gap-1.5 cursor-pointer"><input type="checkbox" checked={hasLinkedin} onChange={(e) => setHasLinkedin(e.target.checked)} /> LinkedIn</label>
+                </div>
+                <label className="inline-flex items-center gap-1.5 cursor-pointer text-[11px] font-bold text-indigo-700 pt-1">
+                  <input type="checkbox" checked={excludeApplied} onChange={(e) => setExcludeApplied(e.target.checked)} /> Exclude already applied here
+                </label>
+              </div>
+            </Card>
+          </aside>
+        )}
+
+        {/* Results Panel */}
+        <div className={showFilters ? 'lg:col-span-9 space-y-4' : 'space-y-4'}>
+          {candidates.length === 0 ? (
+            <Card className="p-10 text-center space-y-2">
+              <div className="text-sm font-bold" style={{ color: 'var(--hs-ink)' }}>No candidates match these filters</div>
+              <p className="text-xs" style={{ color: 'var(--hs-muted)' }}>Try switching skill matching from ALL to ANY, widening experience range, or resetting filters.</p>
+              <Button size="sm" variant="saffron" onClick={resetAll}>Reset Filters</Button>
+            </Card>
+          ) : viewMode === 'grid' ? (
+            <div className="grid sm:grid-cols-2 xl:grid-cols-3 gap-4">
+              {candidates.map((c: any) => (
+                <Card key={c.id} hover onClick={() => setSelectedCandId(c.id)} className="p-4 flex flex-col justify-between gap-3">
+                  <div className="space-y-2.5">
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="flex items-center gap-2.5 min-w-0">
+                        {resolveAsset(c.avatar_url) ? (
+                          <img
+                            src={resolveAsset(c.avatar_url)!}
+                            alt={c.full_name}
+                            className="w-9 h-9 rounded-full object-cover border shrink-0"
+                            style={{ borderColor: 'var(--hs-border)' }}
+                          />
+                        ) : (
+                          <div className="w-9 h-9 rounded-full flex items-center justify-center text-xs font-extrabold text-white shrink-0" style={{ background: 'linear-gradient(135deg, var(--hs-saffron), var(--hs-orchid))' }}>
+                            {(c.full_name || 'C').slice(0, 2).toUpperCase()}
+                          </div>
+                        )}
+                        <div className="min-w-0">
+                          <h3 className="font-bold text-sm truncate" style={{ color: 'var(--hs-ink)' }}>{c.full_name}</h3>
+                          <div className="text-[11px] truncate" style={{ color: 'var(--hs-muted)' }}>
+                            {c.city} · {c.total_experience_years} yrs{c.qualification ? ` · ${c.qualification}` : ''}
+                          </div>
+                        </div>
+                      </div>
+                      <Badge tone="jade">{c.resume_score}/100</Badge>
+                    </div>
+                    <p className="text-xs line-clamp-2" style={{ color: 'var(--hs-muted)' }}>{c.headline || 'Open to relevant opportunities'}</p>
+                    <div className="flex flex-wrap gap-1">
+                      {(c.skills || []).slice(0, 5).map((s: string) => (
+                        <span key={s} className="text-[10.5px] font-medium px-2 py-0.5 rounded-md" style={{ backgroundColor: 'var(--hs-surface-alt)', color: 'var(--hs-ink)' }}>{s}</span>
+                      ))}
+                      {(c.skills || []).length > 5 && <span className="text-[10px] font-semibold px-1.5 py-0.5" style={{ color: 'var(--hs-muted)' }}>+{c.skills.length - 5}</span>}
+                    </div>
+                  </div>
+                  <div className="pt-2 border-t flex items-center justify-between gap-2 text-[11px]" style={{ borderColor: 'var(--hs-border)', color: 'var(--hs-muted)' }}>
+                    <span>Notice: <strong style={{ color: 'var(--hs-ink)' }}>{c.notice_period_days}d</strong></span>
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={(e) => { e.stopPropagation(); openStartScreening(c); }}
+                        className="px-2.5 py-1 rounded-lg font-extrabold text-[10.5px] text-white transition hover:opacity-90"
+                        style={{ backgroundColor: 'var(--hs-saffron)' }}
+                      >
+                        Start Screening
+                      </button>
+                      <span className="font-bold" style={{ color: 'var(--hs-ink)' }}>Profile →</span>
+                    </div>
+                  </div>
+                </Card>
+              ))}
+            </div>
+          ) : (
+            <Card className="p-0 overflow-hidden">
+              <div className="overflow-x-auto">
+                <table className="w-full table-fixed text-xs text-left">
+                  <thead>
+                    <tr className="border-b uppercase text-[10.5px]" style={{ borderColor: 'var(--hs-border)', color: 'var(--hs-muted)', backgroundColor: 'var(--hs-surface-alt)' }}>
+                      <th className="px-4 py-2.5 w-[24%]">Candidate</th>
+                      <th className="px-4 py-2.5 w-[18%]">Location &amp; Exp</th>
+                      <th className="px-4 py-2.5 w-[26%]">Top Skills</th>
+                      <th className="px-4 py-2.5 w-[9%] text-center">Notice</th>
+                      <th className="px-4 py-2.5 w-[9%] text-right">Score</th>
+                      <th className="px-4 py-2.5 w-[14%] text-right">Action</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y" style={{ borderColor: 'var(--hs-border)' }}>
+                    {candidates.map((c: any) => (
+                      <tr key={c.id} onClick={() => setSelectedCandId(c.id)} className="hover:bg-black/[0.03] cursor-pointer">
+                        <td className="px-4 py-2.5">
+                          <div className="flex items-center gap-2.5 min-w-0">
+                            {resolveAsset(c.avatar_url) ? (
+                              <img
+                                src={resolveAsset(c.avatar_url)!}
+                                alt={c.full_name}
+                                className="w-8 h-8 rounded-full object-cover border shrink-0"
+                                style={{ borderColor: 'var(--hs-border)' }}
+                              />
+                            ) : (
+                              <div className="w-8 h-8 rounded-full flex items-center justify-center text-[10.5px] font-extrabold text-white shrink-0" style={{ background: 'linear-gradient(135deg, var(--hs-saffron), var(--hs-orchid))' }}>
+                                {(c.full_name || 'C').slice(0, 2).toUpperCase()}
+                              </div>
+                            )}
+                            <div className="min-w-0">
+                              <div className="font-bold truncate hover:underline" style={{ color: 'var(--hs-ink)' }}>{c.full_name}</div>
+                              <div className="text-[11px] truncate" style={{ color: 'var(--hs-muted)' }}>{c.headline}</div>
+                            </div>
+                          </div>
+                        </td>
+                        <td className="px-4 py-2.5 truncate">{c.city} · {c.total_experience_years} yrs</td>
+                        <td className="px-4 py-2.5">
+                          <div className="flex flex-wrap gap-1">{(c.skills || []).slice(0, 3).map((s: string) => <Badge key={s}>{s}</Badge>)}</div>
+                        </td>
+                        <td className="px-4 py-2.5 text-center font-mono-num">{c.notice_period_days}d</td>
+                        <td className="px-4 py-2.5 text-right"><Badge tone="jade">{c.resume_score}/100</Badge></td>
+                        <td className="px-4 py-2.5 text-right">
+                          <button
+                            type="button"
+                            onClick={(e) => { e.stopPropagation(); openStartScreening(c); }}
+                            className="px-2.5 py-1 rounded-lg font-extrabold text-[10.5px] text-white transition hover:opacity-90 whitespace-nowrap"
+                            style={{ backgroundColor: 'var(--hs-saffron)' }}
+                          >
+                            Start Screening
+                          </button>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </Card>
+          )}
+        </div>
+      </div>
+
+      <CandidateDetailDrawer
+        candidateId={selectedCandId}
+        onClose={() => setSelectedCandId(null)}
+        onStartScreening={(cand) => { setSelectedCandId(null); openStartScreening(cand); }}
+      />
+
+      {/* Right-to-Left Animated Slide-Over Drawer for Start Screening */}
+      {screenCand && (
+        <div
+          className="fixed inset-0 z-[98] bg-slate-950/50 backdrop-blur-sm flex justify-end"
+          onClick={() => setScreenCand(null)}
+        >
+          <style>{`
+            @keyframes hsDrawerSlideLeft {
+              from { transform: translateX(100%); opacity: 0.7; }
+              to { transform: translateX(0); opacity: 1; }
+            }
+          `}</style>
+          <div
+            className="w-full max-w-lg h-full border-l shadow-2xl flex flex-col overflow-hidden"
+            style={{
+              backgroundColor: 'var(--hs-surface-solid)',
+              borderColor: 'var(--hs-border)',
+              color: 'var(--hs-ink)',
+              animation: 'hsDrawerSlideLeft 0.28s cubic-bezier(0.22, 1, 0.36, 1) forwards',
+            }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            {/* Sticky Drawer Header */}
+            <div
+              className="px-6 py-4 border-b flex items-center justify-between gap-3 shrink-0"
+              style={{ backgroundColor: 'var(--hs-surface-alt)', borderColor: 'var(--hs-border)' }}
+            >
+              <div className="min-w-0">
+                <div className="text-[10px] font-extrabold uppercase tracking-wider" style={{ color: 'var(--hs-saffron)' }}>
+                  Initiate Recruitment &amp; Generate REQ-ID
+                </div>
+                <h3 className="text-lg font-extrabold truncate">Start Screening — {screenCand.full_name}</h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setScreenCand(null)}
+                className="w-8 h-8 rounded-full border bg-white hover:bg-slate-100 flex items-center justify-center shrink-0 font-bold"
+                style={{ borderColor: 'var(--hs-border)' }}
+                title="Close panel"
+              >
+                ×
+              </button>
+            </div>
+
+            {/* Scrollable Body */}
+            <div className="flex-1 overflow-y-auto p-6 space-y-4 text-xs">
+              {/* Candidate Summary Card */}
+              <div className="p-3.5 rounded-2xl border flex items-center justify-between gap-3" style={{ backgroundColor: 'var(--hs-surface-alt)', borderColor: 'var(--hs-border)' }}>
+                <div className="flex items-center gap-3 min-w-0">
+                  {resolveAsset(screenCand.avatar_url) ? (
+                    <img
+                      src={resolveAsset(screenCand.avatar_url)!}
+                      alt={screenCand.full_name}
+                      className="w-11 h-11 rounded-full object-cover border shrink-0"
+                      style={{ borderColor: 'var(--hs-border)' }}
+                    />
+                  ) : (
+                    <div className="w-11 h-11 rounded-full flex items-center justify-center text-xs font-extrabold text-white shrink-0" style={{ background: 'linear-gradient(135deg, var(--hs-saffron), var(--hs-orchid))' }}>
+                      {(screenCand.full_name || 'C').slice(0, 2).toUpperCase()}
+                    </div>
+                  )}
+                  <div className="min-w-0">
+                    <div className="font-extrabold text-sm truncate" style={{ color: 'var(--hs-ink)' }}>{screenCand.full_name}</div>
+                    <div className="text-[11px] truncate" style={{ color: 'var(--hs-muted)' }}>
+                      {screenCand.city} · {screenCand.total_experience_years} yrs · Notice {screenCand.notice_period_days}d
+                    </div>
+                  </div>
+                </div>
+                <Badge tone="jade">{screenCand.resume_score}/100</Badge>
+              </div>
+
+              <Select
+                label="Target Job Opening"
+                value={screenJobId}
+                onChange={(e) => setScreenJobId(e.target.value)}
+                options={
+                  empJobs.length > 0
+                    ? empJobs.map((j) => ({ value: j.id, label: `${j.title} (${j.city || 'Hybrid'} · ${j.status})` }))
+                    : [{ value: '', label: screenCand.headline || 'General Talent Pipeline' }]
+                }
+              />
+
+              <Select
+                label="Initial Recruitment Stage"
+                value={screenStage}
+                onChange={(e) => setScreenStage(e.target.value)}
+                options={[
+                  { value: 'Shortlisted', label: 'Shortlisted' },
+                  { value: 'Recruitment Initiated', label: 'Recruitment Initiated (Generate REQ-ID)' },
+                  { value: 'Screening in Progress', label: 'Screening in Progress (Recommended)' },
+                  { value: 'Interview Scheduled', label: 'Interview Scheduled' },
+                ]}
+              />
+
+              {/* Candidate-Visible Message: Preset Dropdown + Custom Input */}
+              <div className="space-y-2 p-3.5 rounded-2xl border" style={{ backgroundColor: 'var(--hs-jade-soft)', borderColor: 'color-mix(in srgb, var(--hs-jade) 35%, transparent)' }}>
+                <label className="font-extrabold text-[11px] block" style={{ color: 'var(--hs-ink)' }}>
+                  Candidate-Visible Message <span className="font-semibold" style={{ color: 'var(--hs-jade)' }}>(synced to Candidate Portal)</span>
+                </label>
+                <select
+                  value={screenNotePreset}
+                  onChange={(e) => {
+                    const v = e.target.value;
+                    setScreenNotePreset(v);
+                    setScreenNote(v === '__custom__' ? '' : v);
+                  }}
+                  className="w-full px-3 py-2 rounded-xl border text-xs font-semibold bg-white outline-none"
+                  style={{ borderColor: 'var(--hs-border)', color: 'var(--hs-ink)' }}
+                >
+                  {CANDIDATE_MSG_PRESETS.map((opt) => (
+                    <option key={opt} value={opt}>
+                      {opt === '__custom__' ? '✎ Write a custom message…' : opt}
+                    </option>
+                  ))}
+                </select>
+                <textarea
+                  rows={2}
+                  value={screenNote}
+                  onChange={(e) => {
+                    setScreenNote(e.target.value);
+                    if (screenNotePreset !== '__custom__' && e.target.value !== screenNotePreset) {
+                      setScreenNotePreset('__custom__');
+                    }
+                  }}
+                  placeholder="Type or customize the message sent to the candidate..."
+                  className="w-full px-3 py-2 rounded-xl border text-xs bg-white outline-none focus:ring-2 focus:ring-emerald-500/20"
+                  style={{ borderColor: 'var(--hs-border)', color: 'var(--hs-ink)' }}
+                />
+              </div>
+
+              {/* Internal Recruiter Remarks: Preset Dropdown + Custom Input */}
+              <div className="space-y-2 p-3.5 rounded-2xl border" style={{ backgroundColor: 'var(--hs-surface-alt)', borderColor: 'var(--hs-border)' }}>
+                <label className="font-extrabold text-[11px] block" style={{ color: 'var(--hs-ink)' }}>
+                  Internal Recruiter Remarks <span className="font-semibold text-rose-700">(hidden from candidate)</span>
+                </label>
+                <select
+                  value={screenInternalPreset}
+                  onChange={(e) => {
+                    const v = e.target.value;
+                    setScreenInternalPreset(v);
+                    setScreenInternalNote(v === '__custom__' ? '' : v);
+                  }}
+                  className="w-full px-3 py-2 rounded-xl border text-xs font-semibold bg-white outline-none"
+                  style={{ borderColor: 'var(--hs-border)', color: 'var(--hs-ink)' }}
+                >
+                  {INTERNAL_REMARK_PRESETS.map((opt) => (
+                    <option key={opt} value={opt}>
+                      {opt === '__custom__' ? '✎ Write custom internal remarks…' : opt}
+                    </option>
+                  ))}
+                </select>
+                <textarea
+                  rows={2}
+                  value={screenInternalNote}
+                  onChange={(e) => {
+                    setScreenInternalNote(e.target.value);
+                    if (screenInternalPreset !== '__custom__' && e.target.value !== screenInternalPreset) {
+                      setScreenInternalPreset('__custom__');
+                    }
+                  }}
+                  placeholder="Confidential notes for recruiters & hiring managers only..."
+                  className="w-full px-3 py-2 rounded-xl border text-xs bg-white outline-none focus:ring-2 focus:ring-indigo-500/20"
+                  style={{ borderColor: 'var(--hs-border)', color: 'var(--hs-ink)' }}
+                />
+              </div>
+
+              <div className="text-[11px] px-3 py-2.5 rounded-xl border" style={{ backgroundColor: 'var(--hs-indigo-soft)', borderColor: 'var(--hs-border)', color: 'var(--hs-indigo)' }}>
+                Automatically generates a unique <strong>Recruitment Request ID</strong>, prevents duplicates, sends an instant notification &amp; status update to the <strong>Candidate Portal</strong>, and adds them to <strong>Onboarding &amp; BGV</strong>.
+              </div>
+            </div>
+
+            {/* Sticky Drawer Footer */}
+            <div
+              className="px-6 py-4 border-t flex items-center justify-end gap-2 shrink-0"
+              style={{ backgroundColor: 'var(--hs-surface-alt)', borderColor: 'var(--hs-border)' }}
+            >
+              <Button variant="outline" size="sm" onClick={() => setScreenCand(null)}>Cancel</Button>
+              <Button variant="saffron" size="sm" loading={startScreeningMut.isPending} onClick={() => startScreeningMut.mutate()}>
+                <CheckCircle2 className="w-3.5 h-3.5" /> Start Screening &amp; Create REQ-ID
+              </Button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      <Modal open={saveModalOpen} title="Save Custom Filter for Hiring Team" onClose={() => setSaveModalOpen(false)}>
+        <div className="space-y-4 text-xs">
+          <div className="p-3 rounded-xl border space-y-1" style={{ backgroundColor: 'var(--hs-surface-alt)', borderColor: 'var(--hs-border)' }}>
+            <div className="font-bold" style={{ color: 'var(--hs-ink)' }}>Current Filter Criteria Snapshot</div>
+            <div className="flex flex-wrap gap-1.5" style={{ color: 'var(--hs-muted)' }}>
+              {q && <Badge tone="indigo">Query: {q}</Badge>}
+              {city && <Badge tone="jade">City: {city}</Badge>}
+              {skillInput && <Badge tone="saffron">Skills ({skillMode.toUpperCase()}): {skillInput}</Badge>}
+              {(minExp || maxExp) && <Badge tone="neutral">Exp: {minExp || 0}–{maxExp || '∞'}y</Badge>}
+              {maxNotice && <Badge tone="orchid">Notice ≤{maxNotice}d</Badge>}
+              {qualification && <Badge tone="neutral">{qualification}</Badge>}
+              {minScore && <Badge tone="jade">Score ≥{minScore}</Badge>}
+              {verifiedOnly && <Badge tone="jade">Verified Only</Badge>}
+              {visibility && <Badge tone="neutral">{visibility}</Badge>}
+              {!q && activeFilterCount === 0 && <span>No active constraints (saves default view)</span>}
+            </div>
+          </div>
+          <Input label="Custom Filter Name" placeholder="e.g. Senior QA Leads — Hyderabad" value={customName} onChange={(e) => setCustomName(e.target.value)} required />
+          <Input label="Description (optional)" placeholder="Who should use this saved view?" value={customDesc} onChange={(e) => setCustomDesc(e.target.value)} />
+          <div className="flex justify-end gap-2">
+            <Button variant="outline" size="sm" onClick={() => setSaveModalOpen(false)}>Cancel</Button>
+            <Button variant="saffron" size="sm" disabled={customName.trim().length < 2} loading={saveFilterMut.isPending} onClick={() => saveFilterMut.mutate()}>
+              Save &amp; Share with Team
+            </Button>
+          </div>
+        </div>
+      </Modal>
     </div>
   );
 };
@@ -2167,10 +2978,142 @@ export const EmployerBillingPage: React.FC = () => {
 };
 
 export const EmployerIntegrationsPage: React.FC = () => {
+  const qc = useQueryClient();
+  const { toast } = useToast();
   const aiQ = useQuery({ queryKey: ['ai-stat'], queryFn: () => api.get('/ai/status') });
+  const zoomQ = useQuery({ queryKey: ['emp-zoom-integration'], queryFn: () => api.get('/employers/lifecycle/integrations/zoom') });
+  const zoom = zoomQ.data?.data || { connected: false };
+
+  const [zForm, setZForm] = useState({
+    account_id: '',
+    client_id: '',
+    client_secret: '',
+    host_email: '',
+    passcode_required: true,
+    waiting_room: true,
+  });
+
+  useEffect(() => {
+    if (zoom.connected) {
+      setZForm((p) => ({
+        ...p,
+        account_id: zoom.account_id || '',
+        client_id: zoom.client_id || '',
+        host_email: zoom.host_email || '',
+        passcode_required: zoom.passcode_required !== false,
+        waiting_room: zoom.waiting_room !== false,
+        client_secret: '',
+      }));
+    }
+  }, [zoom.connected, zoom.account_id, zoom.client_id, zoom.host_email]);
+
+  const saveZoomMut = useMutation({
+    mutationFn: () => api.put('/employers/lifecycle/integrations/zoom', zForm),
+    onSuccess: (r) => {
+      toast(r.message, 'success');
+      setZForm((p) => ({ ...p, client_secret: '' }));
+      qc.invalidateQueries({ queryKey: ['emp-zoom-integration'] });
+    },
+    onError: (e: any) => toast(e.message || 'Could not connect Zoom', 'error'),
+  });
+
+  const disconnectZoomMut = useMutation({
+    mutationFn: () => api.del('/employers/lifecycle/integrations/zoom'),
+    onSuccess: (r) => {
+      toast(r.message, 'info');
+      qc.invalidateQueries({ queryKey: ['emp-zoom-integration'] });
+    },
+    onError: (e: any) => toast(e.message, 'error'),
+  });
+
   return (
     <div className="space-y-6">
-      <PageHeader title="Integrations & AI Providers" subtitle="Live credential readiness check — HireSphere never fakes unconfigured integrations." />
+      <PageHeader title="Integrations & AI Providers" subtitle="Employer-only integrations (Zoom Video Conferencing) and live credential readiness checks." />
+
+      {/* Employer-Only Zoom Video Integration */}
+      <Card className="p-5 space-y-4">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+          <div>
+            <div className="flex items-center gap-2 flex-wrap">
+              <h2 className="text-base font-extrabold" style={{ color: 'var(--hs-ink)' }}>Zoom Video Conferencing (Employer Only)</h2>
+              <Badge tone={zoom.connected ? 'jade' : 'saffron'}>
+                {zoom.connected ? 'Connected' : 'Not Connected'}
+              </Badge>
+            </div>
+            <p className="text-xs mt-0.5" style={{ color: 'var(--hs-muted)' }}>
+              Required to schedule Level 1 Zoom interviews from <strong>Evaluate → Screening</strong>. Credentials are encrypted/masked and strictly restricted to Employer Admins.
+            </p>
+          </div>
+          {zoom.connected && (
+            <Button size="sm" variant="danger" loading={disconnectZoomMut.isPending} onClick={() => disconnectZoomMut.mutate()}>
+              Disconnect Zoom
+            </Button>
+          )}
+        </div>
+
+        <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-3 text-xs">
+          <Input label="Zoom Account ID" placeholder="e.g. Acct_KAL1_9x2K" value={zForm.account_id} onChange={(e) => setZForm({ ...zForm, account_id: e.target.value })} />
+          <Input label="OAuth Client ID" placeholder="e.g. Client_8a3f92" value={zForm.client_id} onChange={(e) => setZForm({ ...zForm, client_id: e.target.value })} />
+          <Input
+            label={`Client Secret ${zoom.has_secret ? `(${zoom.secret_masked})` : ''}`}
+            type="password"
+            placeholder={zoom.has_secret ? 'Leave blank to keep saved secret' : 'Enter Zoom Client Secret'}
+            value={zForm.client_secret}
+            onChange={(e) => setZForm({ ...zForm, client_secret: e.target.value })}
+          />
+          <Input label="Default Host Email" placeholder="recruiting@company.in" value={zForm.host_email} onChange={(e) => setZForm({ ...zForm, host_email: e.target.value })} />
+        </div>
+
+        <div className="flex flex-wrap items-center justify-between gap-3 pt-1 text-xs">
+          <div className="flex items-center gap-4">
+            <label className="inline-flex items-center gap-1.5 font-semibold cursor-pointer">
+              <input type="checkbox" checked={zForm.passcode_required} onChange={(e) => setZForm({ ...zForm, passcode_required: e.target.checked })} />
+              Require meeting passcode
+            </label>
+            <label className="inline-flex items-center gap-1.5 font-semibold cursor-pointer">
+              <input type="checkbox" checked={zForm.waiting_room} onChange={(e) => setZForm({ ...zForm, waiting_room: e.target.checked })} />
+              Enable waiting room
+            </label>
+          </div>
+          <div className="flex items-center gap-2 flex-wrap">
+            <Link to="/screening"><Button size="sm" variant="outline">Open Screening Workbench →</Button></Link>
+            {!zoom.connected && (
+              <Button
+                size="sm"
+                variant="saffron"
+                loading={saveZoomMut.isPending}
+                onClick={() => {
+                  const demoPayload = {
+                    account_id: 'DEMO_SANDBOX_ACCT_01',
+                    client_id: 'DEMO_SANDBOX_CLIENT_01',
+                    client_secret: 'DemoSandboxSecret2026',
+                    host_email: 'demo-sandbox@kalaveda.example.in',
+                    passcode_required: true,
+                    waiting_room: true,
+                  };
+                  setZForm(demoPayload);
+                  api.put('/employers/lifecycle/integrations/zoom', demoPayload).then((r) => {
+                    toast('Demo / Sandbox Zoom connected for testing!', 'success');
+                    qc.invalidateQueries({ queryKey: ['emp-zoom-integration'] });
+                  }).catch((e: any) => toast(e.message || 'Could not enable Demo Zoom', 'error'));
+                }}
+              >
+                Use Demo Zoom (Test Mode)
+              </Button>
+            )}
+            <Button
+              size="sm"
+              variant="jade"
+              disabled={!zForm.account_id.trim() || !zForm.client_id.trim() || !zForm.host_email.trim()}
+              loading={saveZoomMut.isPending}
+              onClick={() => saveZoomMut.mutate()}
+            >
+              {zoom.connected ? 'Update Zoom Config' : 'Connect Zoom Account'}
+            </Button>
+          </div>
+        </div>
+      </Card>
+
       <div className="grid md:grid-cols-2 lg:grid-cols-3 gap-4">
         {(aiQ.data?.data?.providers || []).map((p: any) => (
           <Card key={p.code} className="space-y-2">

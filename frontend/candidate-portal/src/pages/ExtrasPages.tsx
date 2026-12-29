@@ -1,33 +1,207 @@
 import React, { useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { Building2, Calendar, CheckCircle2, Download, History, KeyRound, Laptop, MessageSquare, Palette, Search, Send, Shield, ShieldCheck, Sparkles, Star, Trash2, Users } from 'lucide-react';
+import { useNavigate } from 'react-router-dom';
 import {
-  api, API_BASE, Badge, Button, Card, CompanyLogo, EmptyState, Input, PageHeader, Textarea, formatSalary, statusTone, useAuth, useToast,
+  ArrowUpRight, Bookmark, BookmarkCheck, Building2, Calendar, CheckCircle2, Download, History,
+  KeyRound, Laptop, MapPin, MessageSquare, Palette, Search, Send, Shield, ShieldCheck, Sparkles, Star, Trash2, Users,
+} from 'lucide-react';
+import {
+  api, API_BASE, Badge, Button, Card, CompanyLogo, EmptyState, Input, Modal, PageHeader, ProgressBar, Select, Textarea, formatSalary, statusTone, useAuth, useToast,
 } from '@hiresphere/shared-ui';
 import { OutlookThemePanel } from '../components/CandidateThemeDrawer';
 
 export const RecommendedPage: React.FC = () => {
+  const nav = useNavigate();
+  const qc = useQueryClient();
+  const { toast } = useToast();
+  const [expandedId, setExpandedId] = useState<string | null>(null);
+  const [applyJob, setApplyJob] = useState<any>(null);
+  const [resumeId, setResumeId] = useState('');
+  const [coverLetter, setCoverLetter] = useState('');
+
   const q = useQuery({ queryKey: ['cand-rec'], queryFn: () => api.get('/jobs/recommended') });
+  const resumesQ = useQuery({ queryKey: ['cand-resumes'], queryFn: () => api.get('/candidates/resumes') });
+  const resumes: any[] = resumesQ.data?.data || [];
+
+  const saveMut = useMutation({
+    mutationFn: (jobId: string) => api.post(`/candidates/saved-jobs/${jobId}`),
+    onSuccess: (r) => {
+      toast(r.message, 'success');
+      qc.invalidateQueries({ queryKey: ['cand-rec'] });
+      qc.invalidateQueries({ queryKey: ['cand-dash'] });
+    },
+    onError: (e: any) => toast(e.message, 'error'),
+  });
+
+  const applyMut = useMutation({
+    mutationFn: (job: any) =>
+      api.post('/applications', {
+        job_id: job.id,
+        resume_id: resumeId || undefined,
+        cover_letter: coverLetter || undefined,
+        answers: [],
+      }),
+    onSuccess: (r) => {
+      toast(`Applied! Advisory skill fit: ${r.data?.match_score ?? ''}%`, 'success');
+      setApplyJob(null);
+      setCoverLetter('');
+      qc.invalidateQueries({ queryKey: ['cand-rec'] });
+      qc.invalidateQueries({ queryKey: ['cand-dash'] });
+    },
+    onError: (e: any) => toast(e.message || 'Could not submit application', 'error'),
+  });
+
+  const list: any[] = q.data?.data || [];
+
   return (
     <div className="space-y-6">
-      <PageHeader eyebrow="Explainable Matching" title="Recommended For You" subtitle="Ranked by transparent skill & experience alignment — never an objective judgment of candidate quality." />
-      <div className="space-y-4">
-        {(q.data?.data || []).map((j: any) => (
-          <Card key={j.id}>
-            <div className="flex flex-col sm:flex-row justify-between gap-4">
-              <div>
-                <div className="flex items-center gap-2"><h3 className="font-bold text-lg">{j.title}</h3><Badge tone="orchid"><Sparkles className="w-3 h-3" /> {j.compatibility?.score}% Match</Badge></div>
-                <div className="text-xs mt-1" style={{ color: 'var(--hs-muted)' }}>{j.company_name} · {j.city} · {formatSalary(j.salary_min, j.salary_max, j.currency)}</div>
-                <p className="text-xs mt-2" style={{ color: 'var(--hs-muted)' }}>{j.compatibility?.explanation}</p>
-                <div className="flex flex-wrap gap-1.5 mt-2">
-                  {(j.compatibility?.matched_skills || []).map((s: string) => <Badge key={s} tone="jade">✓ {s}</Badge>)}
-                  {(j.compatibility?.missing_skills || []).map((s: string) => <Badge key={s} tone="saffron">Gap: {s}</Badge>)}
+      <PageHeader
+        eyebrow="Explainable Matching"
+        title={`Recommended For You (${list.length})`}
+        subtitle="Ranked by transparent skill & experience alignment — inspect full job details, bookmark, or apply directly."
+      />
+      {list.length === 0 ? (
+        <EmptyState title="No recommended roles yet" description="Add skills to your career profile to unlock personalized matches." />
+      ) : (
+        <div className="space-y-4">
+          {list.map((j: any) => {
+            const expanded = expandedId === j.id;
+            const respItems: string[] = Array.isArray(j.responsibilities)
+              ? j.responsibilities
+              : typeof j.responsibilities === 'string'
+              ? j.responsibilities.split(/\r?\n/).map((s: string) => s.replace(/^[•\-*]\s*/, '').trim()).filter(Boolean)
+              : [];
+            return (
+              <Card key={j.id} className="overflow-hidden p-0">
+                <div className="h-1 w-full" style={{ backgroundColor: j.company_brand_color || '#4F46E5' }} />
+                <div className="p-5 space-y-4">
+                  <div className="flex flex-col lg:flex-row lg:items-start justify-between gap-4">
+                    <div className="flex items-start gap-3.5 min-w-0">
+                      <CompanyLogo name={j.company_name} logoUrl={j.company_logo_url} color={j.company_brand_color} size={46} />
+                      <div className="min-w-0 space-y-1.5">
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <h3 className="font-extrabold text-lg leading-snug" style={{ color: 'var(--hs-ink)' }}>{j.title}</h3>
+                          <Badge tone="orchid"><Sparkles className="w-3 h-3" /> {j.compatibility?.score ?? 0}% Match</Badge>
+                          {j.is_featured && <Badge tone="saffron">Featured</Badge>}
+                          {j.is_urgent && <Badge tone="rose">Urgent</Badge>}
+                        </div>
+                        <div className="text-xs flex items-center gap-2 flex-wrap" style={{ color: 'var(--hs-muted)' }}>
+                          <span className="font-semibold" style={{ color: 'var(--hs-ink)' }}>{j.company_name}</span>
+                          {j.company_verified && <ShieldCheck className="w-3.5 h-3.5 text-emerald-600" />}
+                          <span>·</span>
+                          <span className="inline-flex items-center gap-0.5"><MapPin className="w-3 h-3" /> {j.city}</span>
+                          <span>·</span>
+                          <span className="capitalize">{j.work_mode}</span>
+                          <span>·</span>
+                          <span>{j.min_experience}–{j.max_experience} yrs</span>
+                          <span>·</span>
+                          <span className="font-extrabold font-mono-num" style={{ color: 'var(--hs-saffron)' }}>
+                            {formatSalary(j.salary_min, j.salary_max, j.currency)}
+                          </span>
+                        </div>
+                        <p className="text-xs leading-relaxed" style={{ color: 'var(--hs-muted)' }}>{j.compatibility?.explanation}</p>
+                        <div className="flex flex-wrap gap-1.5 pt-0.5">
+                          {(j.compatibility?.matched_skills || []).map((s: string) => <Badge key={s} tone="jade">✓ {s}</Badge>)}
+                          {(j.compatibility?.missing_skills || []).map((s: string) => <Badge key={s} tone="saffron">Gap: {s}</Badge>)}
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="flex items-center gap-2 flex-wrap shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => saveMut.mutate(j.id)}
+                        className="w-9 h-9 rounded-xl border flex items-center justify-center hover:opacity-80 transition"
+                        style={{ borderColor: 'var(--hs-border)', backgroundColor: 'var(--hs-surface-solid)' }}
+                        title={j.is_saved ? 'Remove bookmark' : 'Save job'}
+                      >
+                        {j.is_saved ? <BookmarkCheck className="w-4 h-4" style={{ color: 'var(--hs-saffron)' }} /> : <Bookmark className="w-4 h-4" />}
+                      </button>
+                      <Button size="sm" variant="outline" onClick={() => setExpandedId(expanded ? null : j.id)}>
+                        {expanded ? 'Hide Details' : 'View Details'}
+                      </Button>
+                      <Button size="sm" variant="outline" onClick={() => nav(`/jobs?highlight=${j.id}`)}>
+                        Open Full Page <ArrowUpRight className="w-3.5 h-3.5" />
+                      </Button>
+                      <Button size="sm" variant="saffron" onClick={() => setApplyJob(j)}>
+                        <Send className="w-3.5 h-3.5" /> Apply Now
+                      </Button>
+                    </div>
+                  </div>
+
+                  {expanded && (
+                    <div className="pt-4 border-t space-y-4" style={{ borderColor: 'var(--hs-border)' }}>
+                      {j.compatibility && (
+                        <div className="p-3.5 rounded-xl space-y-1.5" style={{ backgroundColor: 'var(--hs-orchid-soft)' }}>
+                          <div className="flex items-center justify-between text-xs font-bold" style={{ color: 'var(--hs-orchid)' }}>
+                            <span>Skill &amp; Experience Alignment</span>
+                            <span className="font-mono-num">{j.compatibility.score}%</span>
+                          </div>
+                          <ProgressBar value={j.compatibility.score} color="var(--hs-orchid)" />
+                        </div>
+                      )}
+                      {j.description && (
+                        <div className="space-y-1">
+                          <div className="text-xs font-extrabold" style={{ color: 'var(--hs-ink)' }}>About this Role</div>
+                          <p className="text-xs leading-relaxed whitespace-pre-line" style={{ color: 'var(--hs-muted)' }}>{j.description}</p>
+                        </div>
+                      )}
+                      {respItems.length > 0 && (
+                        <div className="space-y-1">
+                          <div className="text-xs font-extrabold" style={{ color: 'var(--hs-ink)' }}>Key Responsibilities</div>
+                          <ul className="list-disc pl-5 text-xs space-y-1" style={{ color: 'var(--hs-muted)' }}>
+                            {respItems.map((r: string, i: number) => <li key={i}>{r}</li>)}
+                          </ul>
+                        </div>
+                      )}
+                      {(j.skills || []).length > 0 && (
+                        <div className="space-y-1">
+                          <div className="text-xs font-extrabold" style={{ color: 'var(--hs-ink)' }}>Required Tech Stack</div>
+                          <div className="flex flex-wrap gap-1.5">
+                            {j.skills.map((s: string) => <Badge key={s} tone="indigo">{s}</Badge>)}
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  )}
                 </div>
-              </div>
+              </Card>
+            );
+          })}
+        </div>
+      )}
+
+      <Modal open={!!applyJob} title={`Apply to ${applyJob?.title || ''}`} onClose={() => setApplyJob(null)}>
+        {applyJob && (
+          <div className="space-y-4">
+            <div className="text-xs p-3 rounded-xl border" style={{ backgroundColor: 'var(--hs-surface-alt)', borderColor: 'var(--hs-border)', color: 'var(--hs-muted)' }}>
+              <strong style={{ color: 'var(--hs-ink)' }}>{applyJob.company_name}</strong> · {applyJob.city} · {formatSalary(applyJob.salary_min, applyJob.salary_max, applyJob.currency)}
             </div>
-          </Card>
-        ))}
-      </div>
+            <Select
+              label="Select Resume"
+              value={resumeId}
+              onChange={(e) => setResumeId(e.target.value)}
+              options={[
+                { value: '', label: 'Use primary resume' },
+                ...resumes.map((r) => ({ value: r.id, label: `${r.title} (Score ${r.resume_score}%)` })),
+              ]}
+            />
+            <Textarea
+              label="Cover Note (optional)"
+              rows={3}
+              value={coverLetter}
+              onChange={(e) => setCoverLetter(e.target.value)}
+              placeholder="Briefly highlight why you're a strong match for this role..."
+            />
+            <div className="flex justify-end gap-2">
+              <Button variant="outline" size="sm" onClick={() => setApplyJob(null)}>Cancel</Button>
+              <Button variant="saffron" size="sm" loading={applyMut.isPending} onClick={() => applyMut.mutate(applyJob)}>
+                <Send className="w-3.5 h-3.5" /> Submit Application
+              </Button>
+            </div>
+          </div>
+        )}
+      </Modal>
     </div>
   );
 };
@@ -58,22 +232,101 @@ export const SavedJobsPage: React.FC = () => {
 };
 
 export const InterviewsPage: React.FC = () => {
-  const q = useQuery({ queryKey: ['cand-ivs'], queryFn: () => api.get('/interviews') });
-  const items = q.data?.data || [];
+  const { toast } = useToast();
+  const q = useQuery({
+    queryKey: ['cand-ivs'],
+    queryFn: () => api.get('/interviews'),
+    refetchInterval: 15_000,
+    refetchOnWindowFocus: true,
+  });
+  const items: any[] = q.data?.data || [];
   return (
     <div className="space-y-6">
-      <PageHeader title="My Interviews" subtitle="Join video rounds and track upcoming interview schedules." />
-      {items.length === 0 ? <EmptyState title="No interviews scheduled" description="Once an employer schedules a round, it will appear here." /> : (
+      <PageHeader title="My Interviews" subtitle="Join scheduled Zoom / video rounds and review meeting ID, passcode, interviewer & Request ID details." />
+      {items.length === 0 ? (
+        <EmptyState title="No interviews scheduled" description="Once an employer schedules a round, full Zoom meeting details will appear here automatically." />
+      ) : (
         <div className="space-y-4">
           {items.map((iv: any) => (
-            <Card key={iv.id} className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-              <div>
-                <div className="flex items-center gap-2"><h3 className="font-bold text-base">{iv.title}</h3><Badge tone={statusTone(iv.status)}>{iv.status}</Badge></div>
-                <div className="text-xs mt-1 flex items-center gap-2" style={{ color: 'var(--hs-muted)' }}>
-                  <Calendar className="w-3.5 h-3.5" /> {new Date(iv.scheduled_at).toLocaleString('en-IN')} · {iv.company_name} · {iv.round_type}
+            <Card key={iv.id} className="p-5 space-y-3">
+              <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-4">
+                <div className="space-y-1.5 min-w-0">
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <h3 className="font-extrabold text-base">{iv.title}</h3>
+                    <Badge tone={statusTone(iv.status)}>{iv.status}</Badge>
+                    {iv.round_type && <Badge tone="indigo">{String(iv.round_type).replace(/_/g, ' ').toUpperCase()}</Badge>}
+                    {iv.candidate_outcome_label && (
+                      <Badge tone={String(iv.candidate_outcome_label).toLowerCase().includes('not moving') ? 'rose' : String(iv.candidate_outcome_label).toLowerCase().includes('hold') ? 'saffron' : 'jade'}>
+                        {iv.candidate_outcome_label}
+                      </Badge>
+                    )}
+                    {iv.recruitment_request_id && <Badge tone="saffron">{iv.recruitment_request_id}</Badge>}
+                  </div>
+                  <div className="text-xs flex items-center gap-2 flex-wrap" style={{ color: 'var(--hs-muted)' }}>
+                    <span className="inline-flex items-center gap-1 font-semibold" style={{ color: 'var(--hs-ink)' }}>
+                      <Calendar className="w-3.5 h-3.5 text-indigo-600" />
+                      {iv.scheduled_at ? new Date(iv.scheduled_at).toLocaleString('en-IN', { dateStyle: 'medium', timeStyle: 'short' }) : 'TBD'}
+                    </span>
+                    <span>· {iv.duration_minutes || 45} mins</span>
+                    <span>· {iv.company_name}</span>
+                    {iv.job_title && <span>· {iv.job_title}</span>}
+                  </div>
+                </div>
+                <div className="flex items-center gap-2 shrink-0 flex-wrap">
+                  {iv.meeting_link && (
+                    <>
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        onClick={() => navigator.clipboard?.writeText(iv.meeting_link).then(() => toast('Meeting link copied!', 'success'))}
+                      >
+                        Copy Link
+                      </Button>
+                      <a href={iv.meeting_link} target="_blank" rel="noreferrer">
+                        <Button variant="jade" size="sm">Join {iv.mode === 'zoom' ? 'Zoom' : 'Meeting'}</Button>
+                      </a>
+                    </>
+                  )}
                 </div>
               </div>
-              {iv.meeting_link && <a href={iv.meeting_link} target="_blank" rel="noreferrer"><Button variant="jade" size="sm">Join Meeting</Button></a>}
+
+              {(iv.meeting_id || iv.passcode || iv.interviewer_name || iv.provider || iv.meeting_link) && (
+                <div
+                  className="grid sm:grid-cols-2 lg:grid-cols-4 gap-3 p-3.5 rounded-xl border text-xs"
+                  style={{ backgroundColor: 'var(--hs-surface-alt)', borderColor: 'var(--hs-border)' }}
+                >
+                  <div>
+                    <div className="text-[10px] font-bold uppercase tracking-wider" style={{ color: 'var(--hs-muted)' }}>Platform</div>
+                    <div className="font-bold mt-0.5">{iv.provider || (iv.mode === 'zoom' ? 'Zoom Video' : iv.mode || 'Video Call')}</div>
+                  </div>
+                  {iv.meeting_id && (
+                    <div>
+                      <div className="text-[10px] font-bold uppercase tracking-wider" style={{ color: 'var(--hs-muted)' }}>Meeting ID</div>
+                      <div className="font-mono-num font-extrabold mt-0.5">{iv.meeting_id}</div>
+                    </div>
+                  )}
+                  {iv.passcode && (
+                    <div>
+                      <div className="text-[10px] font-bold uppercase tracking-wider" style={{ color: 'var(--hs-muted)' }}>Passcode</div>
+                      <div className="font-mono-num font-extrabold mt-0.5">{iv.passcode}</div>
+                    </div>
+                  )}
+                  {iv.interviewer_name && (
+                    <div>
+                      <div className="text-[10px] font-bold uppercase tracking-wider" style={{ color: 'var(--hs-muted)' }}>Interviewer</div>
+                      <div className="font-bold mt-0.5 truncate">{iv.interviewer_name}</div>
+                    </div>
+                  )}
+                  {iv.meeting_link && (
+                    <div className="sm:col-span-2 lg:col-span-4 pt-2 border-t flex items-center gap-2 min-w-0" style={{ borderColor: 'var(--hs-border)' }}>
+                      <span className="text-[10.5px] font-bold shrink-0" style={{ color: 'var(--hs-muted)' }}>Link:</span>
+                      <a href={iv.meeting_link} target="_blank" rel="noreferrer" className="font-mono-num text-[11px] text-blue-700 hover:underline truncate">
+                        {iv.meeting_link}
+                      </a>
+                    </div>
+                  )}
+                </div>
+              )}
             </Card>
           ))}
         </div>

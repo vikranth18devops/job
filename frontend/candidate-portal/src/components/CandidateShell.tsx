@@ -32,7 +32,16 @@ export const CandidateShell: React.FC<{ unreadCount?: number; children: React.Re
   const nav = useNavigate();
   const location = useLocation();
   const qc = useQueryClient();
+  const searchInputRef = React.useRef<HTMLInputElement | null>(null);
   const profQ = useQuery({ queryKey: ['cand-profile'], queryFn: () => api.get('/candidates/profile'), enabled: !!user });
+  const lifecycleQ = useQuery({
+    queryKey: ['cand-lifecycle-me'],
+    queryFn: () => api.get('/employers/lifecycle/candidate/me'),
+    enabled: !!user,
+    staleTime: 10_000,
+    refetchInterval: 15_000,
+    refetchOnWindowFocus: true,
+  });
   const themePrefQ = useQuery({
     queryKey: ['cand-theme-pref', user?.id],
     queryFn: () => api.get('/candidates/preferences/theme'),
@@ -67,12 +76,33 @@ export const CandidateShell: React.FC<{ unreadCount?: number; children: React.Re
     return () => window.removeEventListener('storage', onStorage);
   }, [qc]);
 
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        searchInputRef.current?.focus();
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
+
+  const hasOfferOrOnboarding = Boolean(lifecycleQ.data?.data?.has_offer_or_onboarding);
+  const onboardingReqs: any[] = lifecycleQ.data?.data?.onboarding_requests || [];
+  const onboardingActionCount = onboardingReqs.filter(
+    (r) =>
+      (r.offer && !r.offer.accepted_at) ||
+      (r.documents_stage && ['Documents Requested', 'Document Upload in Progress', 'Resubmission Required'].includes(r.documents_stage)),
+  ).length;
+
   const portalTabs: Record<string, boolean> = tabsQ.data?.data?.portal || {};
   const isTabOn = (k: string) => portalTabs[k] !== false;
 
   const completionPct: number = profQ.data?.data?.completion_percentage ?? 100;
-  const avatarSrc = !imgErr ? resolveAvatar(user?.avatar_url || profQ.data?.data?.avatar_url) : null;
-  const showProfileNudge = !nudgeDismissed && !!profQ.data?.data && (completionPct < 70 || !avatarSrc);
+  const avatarUrlRaw = user?.avatar_url || profQ.data?.data?.avatar_url || null;
+  useEffect(() => { setImgErr(false); }, [avatarUrlRaw]);
+  const avatarSrc = !imgErr ? resolveAvatar(avatarUrlRaw) : null;
+  const showProfileNudge = !nudgeDismissed && !!profQ.data?.data && completionPct < 80;
 
   const primaryLinks = [
     { key: 'jobs', to: '/jobs', label: 'Explore Jobs' },
@@ -82,13 +112,16 @@ export const CandidateShell: React.FC<{ unreadCount?: number; children: React.Re
   ].filter((l) => isTabOn(l.key));
 
   const studioLinks = [
-    { key: 'home', to: '/', label: 'Home Hub', icon: <Home className="w-3.5 h-3.5" /> },
-    { key: 'profile', to: '/profile', label: 'My Profile', icon: <User className="w-3.5 h-3.5" /> },
-    { key: 'resumes', to: '/resumes', label: 'Resumes', icon: <FileText className="w-3.5 h-3.5" /> },
-    { key: 'interviews', to: '/interviews', label: 'Interviews', icon: <Calendar className="w-3.5 h-3.5" /> },
-    { key: 'assessments', to: '/assessments', label: 'Assessments', icon: <ClipboardCheck className="w-3.5 h-3.5" /> },
-    { key: 'resources', to: '/resources', label: 'Career Hub', icon: <Compass className="w-3.5 h-3.5" /> },
-    { key: 'settings', to: '/settings', label: 'Privacy & MFA', icon: <Settings className="w-3.5 h-3.5" /> },
+    { key: 'home', to: '/', label: 'Home Hub', icon: <Home className="w-3.5 h-3.5" />, badge: 0 },
+    ...(hasOfferOrOnboarding
+      ? [{ key: 'onboarding', to: '/onboarding', label: 'Onboarding & Docs', icon: <ShieldAlert className="w-3.5 h-3.5" />, badge: onboardingActionCount }]
+      : []),
+    { key: 'profile', to: '/profile', label: 'My Profile', icon: <User className="w-3.5 h-3.5" />, badge: 0 },
+    { key: 'resumes', to: '/resumes', label: 'Resumes', icon: <FileText className="w-3.5 h-3.5" />, badge: 0 },
+    { key: 'interviews', to: '/interviews', label: 'Interviews', icon: <Calendar className="w-3.5 h-3.5" />, badge: 0 },
+    { key: 'assessments', to: '/assessments', label: 'Assessments', icon: <ClipboardCheck className="w-3.5 h-3.5" />, badge: 0 },
+    { key: 'resources', to: '/resources', label: 'Career Hub', icon: <Compass className="w-3.5 h-3.5" />, badge: 0 },
+    { key: 'settings', to: '/settings', label: 'Privacy & MFA', icon: <Settings className="w-3.5 h-3.5" />, badge: 0 },
   ].filter((l) => l.key === 'home' || isTabOn(l.key));
 
   const mobileTabs = [
@@ -155,12 +188,19 @@ export const CandidateShell: React.FC<{ unreadCount?: number; children: React.Re
           >
             <Search className="w-4 h-4 absolute left-3.5" style={{ color: 'var(--hs-muted)' }} />
             <input
+              ref={searchInputRef}
               value={q}
               onChange={(e) => setQ(e.target.value)}
-              placeholder="Search role, skill, or company..."
-              className="w-full pl-10 pr-4 py-2 text-sm rounded-full border outline-none transition focus:ring-2 focus:ring-[var(--hs-saffron)]/25"
+              placeholder="Search role, skill, or company…"
+              className="w-full pl-10 pr-14 py-2 text-sm rounded-full border outline-none transition focus:ring-2 focus:ring-[var(--hs-saffron)]/25"
               style={{ backgroundColor: 'var(--hs-surface-alt)', borderColor: 'var(--hs-border)', color: 'var(--hs-ink)' }}
             />
+            <span
+              className="hidden lg:inline-flex items-center px-1.5 py-0.5 rounded-md border text-[10px] font-bold font-mono-num absolute right-3 pointer-events-none"
+              style={{ backgroundColor: 'var(--hs-surface-solid)', borderColor: 'var(--hs-border)', color: 'var(--hs-muted)' }}
+            >
+              ⌘K
+            </span>
           </form>
 
           <div className="flex items-center gap-2 shrink-0">
@@ -189,8 +229,9 @@ export const CandidateShell: React.FC<{ unreadCount?: number; children: React.Re
             </button>
             <button
               onClick={() => nav('/profile')}
-              className="hidden sm:flex items-center gap-2 pl-1 pr-3 py-1 rounded-full border hover:opacity-90"
+              className="hidden sm:flex items-center gap-2 pl-1 pr-3 py-1 rounded-full border hover:opacity-90 transition"
               style={{ backgroundColor: 'var(--hs-surface-solid)', borderColor: 'var(--hs-border)' }}
+              title="Open Career Profile"
             >
               {avatarSrc ? (
                 <img
@@ -208,7 +249,14 @@ export const CandidateShell: React.FC<{ unreadCount?: number; children: React.Re
                   {(user?.full_name || 'U').slice(0, 2).toUpperCase()}
                 </span>
               )}
-              <span className="text-xs font-semibold max-w-[90px] truncate">{user?.full_name?.split(' ')[0]}</span>
+              <span className="flex flex-col items-start leading-tight">
+                <span className="text-xs font-bold max-w-[92px] truncate" style={{ color: 'var(--hs-ink)' }}>
+                  {user?.full_name?.split(' ')[0]}
+                </span>
+                <span className="text-[9.5px] font-mono-num font-bold" style={{ color: completionPct >= 80 ? 'var(--hs-jade)' : 'var(--hs-saffron)' }}>
+                  {completionPct}% profile
+                </span>
+              </span>
             </button>
             <button
               onClick={handleLogout}
@@ -239,6 +287,11 @@ export const CandidateShell: React.FC<{ unreadCount?: number; children: React.Re
               >
                 {item.icon}
                 <span>{item.label}</span>
+                {item.badge > 0 && (
+                  <span className="ml-0.5 px-1.5 py-0 rounded-full text-[9.5px] font-extrabold bg-rose-500 text-white font-mono-num">
+                    {item.badge}
+                  </span>
+                )}
               </NavLink>
             ))}
             {isTabOn('saved') && (

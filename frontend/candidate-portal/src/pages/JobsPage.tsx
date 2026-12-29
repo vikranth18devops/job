@@ -167,12 +167,45 @@ export const JobsPage: React.FC = () => {
           </div>
         </div>
         <div className="flex items-center justify-between flex-wrap gap-2 mt-3 pt-3 border-t text-xs" style={{ borderColor: 'var(--hs-border)' }}>
-          <div className="flex items-center gap-4">
-            <label className="inline-flex items-center gap-1.5 cursor-pointer font-medium">
-              <input type="checkbox" checked={verifiedOnly} onChange={(e) => setVerifiedOnly(e.target.checked)} />
-              Verified only
+          <div className="flex items-center gap-2 flex-wrap">
+            {([
+              { id: '', label: 'All Modes' },
+              { id: 'remote', label: 'Remote' },
+              { id: 'hybrid', label: 'Hybrid' },
+              { id: 'office', label: 'On-Site' },
+            ]).map((pm) => {
+              const active = workMode === pm.id;
+              return (
+                <button
+                  key={pm.id || 'all'}
+                  type="button"
+                  onClick={() => setWorkMode(pm.id)}
+                  className="px-2.5 py-1 rounded-full border text-[11px] font-bold transition"
+                  style={
+                    active
+                      ? { backgroundColor: 'var(--hs-ink)', color: 'var(--hs-surface-solid)', borderColor: 'transparent' }
+                      : { backgroundColor: 'var(--hs-surface-alt)', borderColor: 'var(--hs-border)', color: 'var(--hs-muted)' }
+                  }
+                >
+                  {pm.label}
+                </button>
+              );
+            })}
+            <label className="inline-flex items-center gap-1.5 cursor-pointer font-semibold px-2.5 py-1 rounded-full border text-[11px]" style={{ borderColor: verifiedOnly ? 'var(--hs-jade)' : 'var(--hs-border)', backgroundColor: verifiedOnly ? 'var(--hs-jade-soft)' : 'var(--hs-surface-alt)', color: verifiedOnly ? 'var(--hs-jade)' : 'var(--hs-muted)' }}>
+              <input type="checkbox" checked={verifiedOnly} onChange={(e) => setVerifiedOnly(e.target.checked)} className="sr-only" />
+              <ShieldCheck className="w-3 h-3" /> Verified Only
             </label>
-            <button onClick={() => setAlertOpen(true)} className="inline-flex items-center gap-1 font-semibold" style={{ color: 'var(--hs-saffron)' }}>
+            {(q || location || workMode || empType || verifiedOnly) && (
+              <button
+                type="button"
+                onClick={() => { setQ(''); setLocation(''); setWorkMode(''); setEmpType(''); setVerifiedOnly(false); }}
+                className="text-[11px] font-bold underline px-1"
+                style={{ color: 'var(--hs-saffron)' }}
+              >
+                Reset
+              </button>
+            )}
+            <button onClick={() => setAlertOpen(true)} className="inline-flex items-center gap-1 font-bold text-[11px] ml-1" style={{ color: 'var(--hs-saffron)' }}>
               <BellPlus className="w-3.5 h-3.5" /> Save Alert
             </button>
           </div>
@@ -355,14 +388,21 @@ export const JobsPage: React.FC = () => {
                 <p className="text-sm leading-relaxed whitespace-pre-line" style={{ color: 'var(--hs-muted)' }}>{activeJob.description}</p>
               </div>
 
-              {(activeJob.responsibilities || []).length > 0 && (
-                <div className="space-y-2">
-                  <h3 className="font-bold text-sm">Key Responsibilities</h3>
-                  <ul className="list-disc pl-5 text-sm space-y-1" style={{ color: 'var(--hs-muted)' }}>
-                    {activeJob.responsibilities.map((r: string, i: number) => <li key={i}>{r}</li>)}
-                  </ul>
-                </div>
-              )}
+              {(() => {
+                const respItems: string[] = Array.isArray(activeJob.responsibilities)
+                  ? activeJob.responsibilities
+                  : typeof activeJob.responsibilities === 'string'
+                  ? activeJob.responsibilities.split(/\r?\n/).map((line: string) => line.replace(/^[•\-*]\s*/, '').trim()).filter(Boolean)
+                  : [];
+                return respItems.length > 0 ? (
+                  <div className="space-y-2">
+                    <h3 className="font-bold text-sm">Key Responsibilities</h3>
+                    <ul className="list-disc pl-5 text-sm space-y-1" style={{ color: 'var(--hs-muted)' }}>
+                      {respItems.map((r: string, i: number) => <li key={i}>{r}</li>)}
+                    </ul>
+                  </div>
+                ) : null;
+              })()}
 
               <div className="space-y-2">
                 <h3 className="font-bold text-sm">Skills & Tech Stack</h3>

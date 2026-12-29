@@ -57,7 +57,9 @@ export const ProfilePage: React.FC = () => {
     onSuccess: async (r) => {
       toast(r.message || 'Profile photo uploaded!', 'success');
       setCropFile(null);
+      localStorage.setItem('hs_avatar_changed', String(Date.now()));
       qc.invalidateQueries({ queryKey: ['cand-profile'] });
+      qc.invalidateQueries({ queryKey: ['cand-dash'] });
       await refreshUser();
     },
     onError: (e: any) => toast(e.message || 'Upload failed', 'error'),
@@ -66,7 +68,9 @@ export const ProfilePage: React.FC = () => {
     mutationFn: () => api.del('/candidates/profile/photo'),
     onSuccess: async () => {
       toast('Profile photo removed', 'info');
+      localStorage.setItem('hs_avatar_changed', String(Date.now()));
       qc.invalidateQueries({ queryKey: ['cand-profile'] });
+      qc.invalidateQueries({ queryKey: ['cand-dash'] });
       await refreshUser();
     },
   });
@@ -75,7 +79,9 @@ export const ProfilePage: React.FC = () => {
       api.post('/auth/oauth/confirm-photo', { provider, accept }),
     onSuccess: async (r) => {
       toast(r.message, 'success');
+      localStorage.setItem('hs_avatar_changed', String(Date.now()));
       qc.invalidateQueries({ queryKey: ['cand-profile'] });
+      qc.invalidateQueries({ queryKey: ['cand-dash'] });
       qc.invalidateQueries({ queryKey: ['cand-oauth-linked'] });
       await refreshUser();
     },

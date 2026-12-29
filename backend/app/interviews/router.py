@@ -117,6 +117,62 @@ def list_interviews(auth: AuthContext = Depends(get_current_auth), db: Session =
                 for f in iv.feedbacks
             ] if auth.user.user_type != "candidate" else [],
         })
+
+    # Merge L1 Zoom interviews scheduled from Evaluate → Screening (lifecycle_bgv:*)
+    from app.models import PlatformSetting
+    seen_links = {x.get("meeting_link") for x in items if x.get("meeting_link")}
+    if auth.user.user_type == "candidate":
+        ps_list = db.query(PlatformSetting).filter(PlatformSetting.key.like("lifecycle_bgv:%")).all()
+    elif auth.is_platform_admin:
+        ps_list = db.query(PlatformSetting).filter(PlatformSetting.key.like("lifecycle_bgv:%")).all()
+    else:
+        ps_list = db.query(PlatformSetting).filter_by(key=f"lifecycle_bgv:{auth.company_id}").all()
+
+    user_email_lc = (auth.user.email or "").lower()
+    cp_cand = db.query(CandidateProfile).filter_by(user_id=auth.user.id).first() if auth.user.user_type == "candidate" else None
+
+    for ps in ps_list:
+        data = ps.value_json if isinstance(ps.value_json, dict) else {}
+        cid = data.get("company_id") or ps.key.split(":", 1)[-1]
+        comp = db.query(Company).filter_by(id=cid).first()
+        comp_name = comp.name if comp else "Hiring Company"
+        for req in data.get("requests", []):
+            if auth.user.user_type == "candidate":
+                if (req.get("candidate_email") or "").lower() != user_email_lc and not (cp_cand and req.get("candidate_profile_id") == cp_cand.id):
+                    continue
+            for ziv in req.get("interviews") or []:
+                mlink = ziv.get("meeting_link")
+                if mlink and mlink in seen_links:
+                    continue
+                if mlink:
+                    seen_links.add(mlink)
+                items.insert(0, {
+                    "id": ziv.get("id"),
+                    "application_id": req.get("application_id"),
+                    "recruitment_request_id": req.get("recruitment_request_id"),
+                    "title": ziv.get("title") or "Level 1 Zoom Interview",
+                    "round_type": ziv.get("round") or "L1",
+                    "job_title": req.get("job_title") or "",
+                    "company_name": comp_name,
+                    "candidate_name": req.get("candidate_name") or "",
+                    "scheduled_at": ziv.get("scheduled_at"),
+                    "duration_minutes": ziv.get("duration_minutes") or 45,
+                    "mode": "zoom",
+                    "provider": ziv.get("provider") or "Zoom (Employer Integrated)",
+                    "meeting_id": ziv.get("meeting_id"),
+                    "passcode": ziv.get("passcode"),
+                    "host_email": ziv.get("host_email"),
+                    "interviewer_name": ziv.get("interviewer_name"),
+                    "interviewer_email": ziv.get("interviewer_email"),
+                    "meeting_link": mlink,
+                    "location": "Online · Zoom",
+                    "status": ziv.get("status") or "scheduled",
+                    "candidate_outcome_label": ziv.get("candidate_outcome_label"),
+                    "recommendation": None,
+                    "recording_consent": False,
+                    "feedbacks": [],
+                })
+
     return ok(items)
 
 

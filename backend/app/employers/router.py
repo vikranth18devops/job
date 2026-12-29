@@ -4,7 +4,7 @@ from __future__ import annotations
 from datetime import datetime, timedelta, timezone
 from typing import Optional
 
-from fastapi import APIRouter, Depends, File, Form, Request, UploadFile
+from fastapi import APIRouter, Depends, File, Form, Query, Request, UploadFile
 from fastapi.responses import Response
 from pydantic import BaseModel, EmailStr
 from sqlalchemy.orm import Session
@@ -1359,29 +1359,52 @@ def _offer_templates_key(company_id: str) -> str:
 
 
 def _load_or_seed_offer_templates(db: Session, cid: str) -> tuple[PlatformSetting, list[dict]]:
-    from app.employers.offer_templates import build_default_mnc_template
+    from sqlalchemy.orm.attributes import flag_modified
+    from app.employers.offer_templates import build_default_mnc_template_suite
     key = _offer_templates_key(cid)
     ps = db.query(PlatformSetting).filter_by(key=key).first()
-    if ps and isinstance(ps.value_json, list) and len(ps.value_json) > 0:
-        return ps, list(ps.value_json)
     c = db.query(Company).filter_by(id=cid).first()
-    default_tpl = build_default_mnc_template(
+    suite = build_default_mnc_template_suite(
         company_name=c.name if c else "Company",
         company_code=(c.company_code or "CMP") if c else "CMP",
         city=(c.city or "Bengaluru") if c else "Bengaluru",
     )
+    if ps and isinstance(ps.value_json, list) and len(ps.value_json) > 0:
+        existing = list(ps.value_json)
+        # Ensure all 5 built-in designs are available without overwriting user edits
+        existing_keys = {t.get("design_key") for t in existing if t.get("design_key")}
+        existing_names = {(t.get("name") or "").strip().lower() for t in existing}
+        added = False
+        if not existing[0].get("accent_color"):
+            existing[0]["design_key"] = suite[0]["design_key"]
+            existing[0]["design_label"] = suite[0]["design_label"]
+            existing[0]["accent_color"] = suite[0]["accent_color"]
+            existing[0]["secondary_color"] = suite[0]["secondary_color"]
+            existing[0]["header_badge"] = suite[0]["header_badge"]
+            added = True
+        for tpl in suite:
+            if tpl["design_key"] not in existing_keys and tpl["name"].strip().lower() not in existing_names:
+                existing.append(tpl)
+                existing_keys.add(tpl["design_key"])
+                added = True
+        if added:
+            ps.value_json = existing
+            flag_modified(ps, "value_json")
+            db.commit()
+        return ps, existing
     if ps:
-        ps.value_json = [default_tpl]
+        ps.value_json = suite
+        flag_modified(ps, "value_json")
     else:
         ps = PlatformSetting(
             key=key,
             category="offer_templates",
-            value_json=[default_tpl],
-            description="Per-company multi-page MNC offer letter templates with Annexures A & B",
+            value_json=suite,
+            description="Per-company multi-page MNC offer letter template designs (5 presets) with Annexures A–D",
         )
         db.add(ps)
     db.commit()
-    return ps, [default_tpl]
+    return ps, suite
 
 
 @router.get("/offer-templates")
@@ -1682,10 +1705,167 @@ def update_company_org_structure(
     return ok(current, "Organization structure updated")
 
 
+# ── HR Manager-Only Recruiter Portal Visibility Configuration ────────────────
+
+RECRUITER_MENU_CATALOG = [
+    {"path": "/", "label": "Dashboard", "group": "Overview", "default_enabled": True, "description": "Daily recruitment metrics & quick actions."},
+    {"path": "/analytics", "label": "Analytics", "group": "Overview", "default_enabled": False, "description": "Executive funnel & hiring analytics reports."},
+    {"path": "/jobs", "label": "Jobs", "group": "Hiring", "default_enabled": True, "description": "View & manage assigned job postings."},
+    {"path": "/jobs/new", "label": "Create Job", "group": "Hiring", "default_enabled": True, "description": "Create new job openings."},
+    {"path": "/applications", "label": "Applications", "group": "Hiring", "default_enabled": True, "description": "Review incoming candidate applications."},
+    {"path": "/pipeline", "label": "Pipeline Board", "group": "ATS Flow", "default_enabled": True, "description": "Live Stage Flow, Kanban & List board."},
+    {"path": "/candidates", "label": "Candidate Search", "group": "ATS Flow", "default_enabled": True, "description": "Search talent marketplace & start screening."},
+    {"path": "/screening", "label": "Screening & Interview", "group": "Evaluate", "default_enabled": True, "description": "Screening intake, Hike %, Zoom & Paneling."},
+    {"path": "/lifecycle-bgv", "label": "Onboarding & Docs", "group": "Evaluate", "default_enabled": False, "description": "Offers, Employee ID & document verification."},
+    {"path": "/bgv-control", "label": "BGV Control Tower", "group": "Evaluate", "default_enabled": False, "description": "Background verification view & tracking."},
+    {"path": "/offers", "label": "Offers", "group": "Close", "default_enabled": False, "description": "Track drafted & accepted compensation offers."},
+    {"path": "/offer-templates", "label": "Templates", "group": "Close", "default_enabled": False, "description": "12-page MNC offer letter templates."},
+    {"path": "/onboarding", "label": "Onboarding Checklists", "group": "Close", "default_enabled": False, "description": "Day-1 IT/HR/Payroll checklists."},
+    {"path": "/licenses", "label": "Licenses", "group": "Workspace", "default_enabled": False, "description": "Subscription seats & licenses."},
+    {"path": "/billing", "label": "Billing", "group": "Workspace", "default_enabled": False, "description": "Invoices & payment settings."},
+    {"path": "/company", "label": "Company Profile", "group": "Workspace", "default_enabled": False, "description": "Company branding & details."},
+    {"path": "/team", "label": "Team Management", "group": "Workspace", "default_enabled": False, "description": "Org team & member directory."},
+    {"path": "/enterprise-hierarchy", "label": "Global Hierarchy", "group": "Workspace", "default_enabled": False, "description": "Subsidiaries, BUs & reporting chart."},
+    {"path": "/department-teams", "label": "Departments & Access", "group": "Workspace", "default_enabled": False, "description": "Department subteams & login access."},
+    {"path": "/hrms", "label": "HRMS", "group": "Workspace", "default_enabled": False, "description": "Internal employee HRMS administration."},
+    {"path": "/integrations", "label": "Integrations", "group": "Workspace", "default_enabled": False, "description": "Zoom, SSO & external integrations."},
+    {"path": "/settings", "label": "Settings", "group": "Workspace", "default_enabled": False, "description": "Security & workspace settings."},
+]
+
+
+def _recruiter_cfg_key(cid: str, recruiter_id: Optional[str] = None) -> str:
+    return f"recruiter_menu_config:{cid}:{recruiter_id}" if recruiter_id else f"recruiter_menu_config:{cid}"
+
+
+def _default_recruiter_modules() -> dict[str, bool]:
+    return {m["path"]: bool(m["default_enabled"]) for m in RECRUITER_MENU_CATALOG}
+
+
+def _list_company_recruiters(db: Session, cid: str) -> list[dict]:
+    members = db.query(CompanyMember).filter_by(company_id=cid, is_active=True).all()
+    items = []
+    for m in members:
+        u = db.query(User).filter_by(id=m.user_id).first()
+        if not u:
+            continue
+        rc = (m.role_code or "").lower()
+        tl = (m.title or "").lower()
+        if rc in ("recruiter", "hr_executive", "ta_director") or "recruiter" in tl or "talent acquisition" in tl:
+            has_override = bool(db.query(PlatformSetting).filter_by(key=_recruiter_cfg_key(cid, u.id)).first())
+            items.append({
+                "user_id": u.id,
+                "full_name": u.full_name,
+                "email": u.email,
+                "title": m.title or m.role_code or "Recruiter",
+                "role_code": m.role_code or "recruiter",
+                "has_custom_override": has_override,
+            })
+    items.sort(key=lambda x: x["full_name"])
+    return items
+
+
+class RecruiterMenuConfigIn(BaseModel):
+    modules: dict[str, bool]
+    recruiter_id: Optional[str] = None
+    reset_to_default: bool = False
+
+
+@router.get("/recruiter-menu-config")
+def get_recruiter_menu_config(
+    recruiter_id: Optional[str] = Query(default=None),
+    auth: AuthContext = Depends(require_permission("company:view")),
+    db: Session = Depends(get_db),
+):
+    cid = _require_company_id(auth)
+    roles = {r.lower() for r in (auth.roles or [])}
+    can_edit = bool(roles & {"hr_manager", "master_super_admin", "platform_admin", "employer_owner"})
+    # When a recruiter reads their own config without query param, resolve their personal override automatically
+    target_rec_id = recruiter_id if (recruiter_id and recruiter_id != "default") else (
+        auth.user.id if (not recruiter_id and "recruiter" in roles and not can_edit) else None
+    )
+
+    defaults = _default_recruiter_modules()
+    ps_global = db.query(PlatformSetting).filter_by(key=_recruiter_cfg_key(cid)).first()
+    global_saved = ps_global.value_json if (ps_global and isinstance(ps_global.value_json, dict)) else {}
+    global_merged = {**defaults, **{k: bool(v) for k, v in global_saved.items() if k in defaults}}
+
+    is_custom_override = False
+    merged = global_merged
+    if target_rec_id:
+        ps_rec = db.query(PlatformSetting).filter_by(key=_recruiter_cfg_key(cid, target_rec_id)).first()
+        if ps_rec and isinstance(ps_rec.value_json, dict):
+            is_custom_override = True
+            merged = {**global_merged, **{k: bool(v) for k, v in ps_rec.value_json.items() if k in defaults}}
+
+    return ok({
+        "recruiter_id": target_rec_id,
+        "is_custom_override": is_custom_override,
+        "recruiters": _list_company_recruiters(db, cid),
+        "modules": merged,
+        "catalog": RECRUITER_MENU_CATALOG,
+        "can_edit": can_edit,
+    })
+
+
+@router.put("/recruiter-menu-config")
+def update_recruiter_menu_config(
+    payload: RecruiterMenuConfigIn,
+    auth: AuthContext = Depends(require_permission("company:view")),
+    db: Session = Depends(get_db),
+):
+    roles = {r.lower() for r in (auth.roles or [])}
+    if not (roles & {"hr_manager", "master_super_admin", "platform_admin", "employer_owner"}):
+        raise AppError("Only the HR Manager can configure Recruiter portal module visibility.", 403, "HR_MANAGER_ONLY")
+    cid = _require_company_id(auth)
+    from sqlalchemy.orm.attributes import flag_modified
+    target_rec_id = payload.recruiter_id if (payload.recruiter_id and payload.recruiter_id != "default") else None
+    key = _recruiter_cfg_key(cid, target_rec_id)
+
+    if target_rec_id and payload.reset_to_default:
+        existing = db.query(PlatformSetting).filter_by(key=key).first()
+        if existing:
+            db.delete(existing)
+            db.commit()
+        ps_global = db.query(PlatformSetting).filter_by(key=_recruiter_cfg_key(cid)).first()
+        defaults = _default_recruiter_modules()
+        global_saved = ps_global.value_json if (ps_global and isinstance(ps_global.value_json, dict)) else {}
+        return ok({
+            "recruiter_id": target_rec_id,
+            "is_custom_override": False,
+            "recruiters": _list_company_recruiters(db, cid),
+            "modules": {**defaults, **{k: bool(v) for k, v in global_saved.items() if k in defaults}},
+            "catalog": RECRUITER_MENU_CATALOG,
+            "can_edit": True,
+        }, "Recruiter reset to Company Default configuration.")
+
+    defaults = _default_recruiter_modules()
+    merged = {**defaults, **{k: bool(v) for k, v in payload.modules.items() if k in defaults}}
+    ps = db.query(PlatformSetting).filter_by(key=key).first()
+    if ps:
+        ps.value_json = merged
+        flag_modified(ps, "value_json")
+    else:
+        desc = f"Custom recruiter menu visibility for {target_rec_id} in {cid}" if target_rec_id else f"Default recruiter menu visibility for {cid}"
+        db.add(PlatformSetting(key=key, category="rbac", value_json=merged, description=desc))
+    log_audit(db, "company.recruiter_menu_config.updated", "company", cid, auth=auth, company_id=cid, new_value={"recruiter_id": target_rec_id, "modules": merged})
+    db.commit()
+    msg = "Saved individual recruiter visibility configuration." if target_rec_id else "Saved company default recruiter configuration."
+    return ok({
+        "recruiter_id": target_rec_id,
+        "is_custom_override": bool(target_rec_id),
+        "recruiters": _list_company_recruiters(db, cid),
+        "modules": merged,
+        "catalog": RECRUITER_MENU_CATALOG,
+        "can_edit": True,
+    }, msg)
+
+
 from app.employers.department_access import dept_access_router as _dept_access_router  # noqa: E402
 from app.employers.hrms import hrms_router as _hrms_router  # noqa: E402
 from app.employers.enterprise_hierarchy import hierarchy_router as _hierarchy_router  # noqa: E402
+from app.employers.lifecycle_bgv import lifecycle_router as _lifecycle_router  # noqa: E402
 
 router.include_router(_dept_access_router)
 router.include_router(_hrms_router)
 router.include_router(_hierarchy_router)
+router.include_router(_lifecycle_router)
