@@ -155,9 +155,14 @@ export const MyDashboardPage: React.FC = () => {
         <div className="absolute -right-20 -top-20 w-72 h-72 rounded-full bg-white/10 blur-3xl" />
         <div className="relative z-10 flex flex-col lg:flex-row lg:items-center justify-between gap-5">
           <div className="space-y-2">
-            <div className="inline-flex items-center gap-2 text-[11px] font-bold px-3 py-1 rounded-full bg-white/15 backdrop-blur border border-white/20">
+            <div className="inline-flex items-center gap-2 text-[11px] font-bold px-3 py-1 rounded-full bg-white/15 backdrop-blur border border-white/20 flex-wrap">
               <span className="w-2 h-2 rounded-full bg-emerald-400 emp-live-ring" />
               {d?.company_name} · {me?.employee_code || 'EMP'} · {me?.department_name || 'Employee'}
+              <span className={`px-2 py-0.5 rounded-full text-[9.5px] font-extrabold uppercase ${me?.org_assignment_type === 'client_org' ? 'bg-amber-400/30 text-amber-100' : 'bg-emerald-400/25 text-emerald-100'}`}>
+                {me?.org_assignment_type === 'client_org'
+                  ? `Client: ${me?.client_org_name || 'Deployed'}`
+                  : 'Main Org'}
+              </span>
             </div>
             <h1 className="text-2xl sm:text-3xl font-extrabold tracking-tight">
               {greet}, {(user?.full_name || 'Employee').split(' ')[0]} 👋

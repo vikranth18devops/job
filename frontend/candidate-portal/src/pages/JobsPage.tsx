@@ -155,8 +155,14 @@ export const JobsPage: React.FC = () => {
           </div>
           <div className="md:col-span-2">
             <Select value={empType} onChange={(e) => setEmpType(e.target.value)} options={[
-              { value: '', label: 'All Types' }, { value: 'full_time', label: 'Full Time' },
-              { value: 'internship', label: 'Internship' }, { value: 'contract', label: 'Contract' },
+              { value: '', label: 'All Employment Types' },
+              { value: 'full_time', label: 'Full Time' },
+              { value: 'part_time', label: 'Part Time' },
+              { value: 'contract', label: 'Contract' },
+              { value: 'internship', label: 'Internship' },
+              { value: 'freelance', label: 'Freelance' },
+              { value: 'temporary', label: 'Temporary' },
+              { value: 'apprenticeship', label: 'Apprenticeship' },
             ]} />
           </div>
           <div className="md:col-span-2">

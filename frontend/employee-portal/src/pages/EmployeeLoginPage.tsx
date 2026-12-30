@@ -1,15 +1,27 @@
-import React, { useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import React, { useEffect, useState } from 'react';
+import { useNavigate, useParams } from 'react-router-dom';
 import {
   ArrowRight, Banknote, CalendarCheck2, Clock, Eye, EyeOff, Laptop,
   ShieldCheck, Sparkles, Target,
 } from 'lucide-react';
-import { Button, CompanyLogo, useAuth, useToast } from '@hiresphere/shared-ui';
+import { api, Button, CompanyLogo, useAuth, useToast } from '@hiresphere/shared-ui';
 
 export const EmployeeLoginPage: React.FC = () => {
   const { login } = useAuth();
   const { toast } = useToast();
   const nav = useNavigate();
+  const { slug } = useParams();
+  const [tenant, setTenant] = useState<any | null>(null);
+
+  useEffect(() => {
+    if (!slug) {
+      setTenant(null);
+      return;
+    }
+    api.get(`/auth/company-portal/${encodeURIComponent(slug)}`)
+      .then((r) => setTenant(r.data))
+      .catch(() => setTenant(null));
+  }, [slug]);
 
   const [email, setEmail] = useState('vikranth.sunkarpally@kalaveda.example.in');
   const [password, setPassword] = useState('HireSphere@2026!');
@@ -40,16 +52,18 @@ export const EmployeeLoginPage: React.FC = () => {
         <div className="relative z-10 flex items-center justify-between">
           <div className="flex items-center gap-3">
             <div className="bg-white/95 rounded-2xl p-1 shadow-lg">
-              <CompanyLogo name="HireSphere People" color="#0F766E" size={34} />
+              <CompanyLogo name={tenant?.name || 'HireSphere People'} logoUrl={tenant?.logo_url} color={tenant?.brand_color || '#0F766E'} size={34} />
             </div>
             <div>
-              <div className="font-display font-extrabold text-xl tracking-tight">HireSphere People</div>
-              <div className="text-[10.5px] uppercase tracking-[0.18em] text-teal-200 font-bold">Employee Self-Service HRMS</div>
+              <div className="font-display font-extrabold text-xl tracking-tight">{tenant?.name || 'HireSphere People'}</div>
+              <div className="text-[10.5px] uppercase tracking-[0.18em] text-teal-200 font-bold">
+                {tenant ? `Employee HRMS · /c/${tenant.slug}` : 'Employee Self-Service HRMS'}
+              </div>
             </div>
           </div>
           <span className="inline-flex items-center gap-1.5 text-[11px] font-bold px-3 py-1.5 rounded-full bg-white/15 backdrop-blur border border-white/20">
             <span className="w-2 h-2 rounded-full bg-emerald-400 emp-live-ring" />
-            Dedicated Employee URL
+            {tenant ? `${tenant.company_code || 'TENANT'} · Live` : 'Dedicated Employee URL'}
           </span>
         </div>
 
@@ -83,7 +97,7 @@ export const EmployeeLoginPage: React.FC = () => {
 
         <div className="relative z-10 flex items-center justify-between text-xs text-white/70">
           <span>© 2026 HireSphere People · ESS Portal</span>
-          <a href="http://127.0.0.1:5194/login" className="font-bold text-white hover:underline inline-flex items-center gap-1">
+          <a href={tenant?.ats_url || 'http://127.0.0.1:5194/login'} className="font-bold text-white hover:underline inline-flex items-center gap-1">
             HR Admin / ATS Studio <ArrowRight className="w-3.5 h-3.5" />
           </a>
         </div>

@@ -1,9 +1,9 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Link, useNavigate } from 'react-router-dom';
 import {
   ArrowRight, ArrowUpRight, Bookmark, Briefcase, Calendar, CheckCircle2,
-  ClipboardCheck, Compass, Copy, FileText, Flame, Lock, MapPin, ShieldCheck,
+  ChevronDown, ChevronUp, ClipboardCheck, Compass, Copy, FileText, Flame, History, Lock, MapPin, ShieldCheck,
   Sparkles, TrendingUp, UserCheck, Zap,
 } from 'lucide-react';
 import {
@@ -35,6 +35,7 @@ export const DashboardPage: React.FC = () => {
   const { user } = useAuth();
   const { toast } = useToast();
   const nav = useNavigate();
+  const [showHistory, setShowHistory] = useState(false);
 
   const dashQ = useQuery({ queryKey: ['cand-dash'], queryFn: () => api.get('/candidates/dashboard') });
   const recQ = useQuery({ queryKey: ['cand-rec'], queryFn: () => api.get('/jobs/recommended') });
@@ -232,32 +233,58 @@ export const DashboardPage: React.FC = () => {
             </button>
           </div>
 
-          {/* 4 Vibrant Pill-Bordered KPI Tiles */}
-          {dashQ.isLoading ? (
-            <div className="grid grid-cols-2 md:grid-cols-4 gap-3.5"><SkeletonCard /><SkeletonCard /><SkeletonCard /><SkeletonCard /></div>
-          ) : (
-            <div className="grid grid-cols-2 md:grid-cols-4 gap-3.5">
-              {kpis.map((k) => (
-                <button
-                  key={k.label}
-                  type="button"
-                  onClick={() => nav(k.to)}
-                  className="rounded-2xl border p-4 text-left transition-all hover:-translate-y-1 hover:shadow-lg group"
-                  style={{ backgroundColor: k.bg, borderColor: k.border }}
-                >
-                  <div className="flex items-center justify-between">
-                    <span className="w-9 h-9 rounded-xl bg-white shadow-sm flex items-center justify-center transition-transform group-hover:scale-110" style={{ color: k.color }}>
-                      {k.icon}
-                    </span>
-                    <ArrowUpRight className="w-4 h-4 opacity-0 group-hover:opacity-100 transition" style={{ color: k.color }} />
+          {/* View Application History Tab (expands/collapses the 4 KPI summary cards) */}
+          <div className="rounded-3xl border bg-white shadow-sm overflow-hidden" style={{ borderColor: 'var(--hs-border)' }}>
+            <button
+              type="button"
+              onClick={() => setShowHistory((v) => !v)}
+              className="w-full px-5 py-3.5 flex flex-wrap items-center justify-between gap-3 text-left hover:bg-slate-50/80 transition"
+            >
+              <span className="inline-flex items-center gap-2.5 min-w-0">
+                <span className="w-8 h-8 rounded-xl bg-blue-50 text-blue-700 border border-blue-200 flex items-center justify-center shrink-0">
+                  <History className="w-4 h-4" />
+                </span>
+                <span className="font-extrabold text-sm text-slate-900">View Application History</span>
+                <span className="hidden sm:inline text-[11px] font-semibold text-slate-500">
+                  · {d?.total_applications ?? 0} Apps · {d?.shortlisted ?? 0} Shortlisted · {d?.saved_jobs ?? 0} Saved · {resumeScore}% Score
+                </span>
+              </span>
+              <span className="inline-flex items-center gap-1.5 text-xs font-bold text-blue-700 shrink-0">
+                {showHistory ? 'Hide Summary' : 'Open Summary'}
+                {showHistory ? <ChevronUp className="w-4 h-4" /> : <ChevronDown className="w-4 h-4" />}
+              </span>
+            </button>
+
+            {showHistory && (
+              <div className="px-5 pb-5 pt-2 border-t" style={{ borderColor: 'var(--hs-border)' }}>
+                {dashQ.isLoading ? (
+                  <div className="grid grid-cols-2 md:grid-cols-4 gap-3.5"><SkeletonCard /><SkeletonCard /><SkeletonCard /><SkeletonCard /></div>
+                ) : (
+                  <div className="grid grid-cols-2 md:grid-cols-4 gap-3.5">
+                    {kpis.map((k) => (
+                      <button
+                        key={k.label}
+                        type="button"
+                        onClick={() => nav(k.to)}
+                        className="rounded-2xl border p-4 text-left transition-all hover:-translate-y-1 hover:shadow-lg group"
+                        style={{ backgroundColor: k.bg, borderColor: k.border }}
+                      >
+                        <div className="flex items-center justify-between">
+                          <span className="w-9 h-9 rounded-xl bg-white shadow-sm flex items-center justify-center transition-transform group-hover:scale-110" style={{ color: k.color }}>
+                            {k.icon}
+                          </span>
+                          <ArrowUpRight className="w-4 h-4 opacity-0 group-hover:opacity-100 transition" style={{ color: k.color }} />
+                        </div>
+                        <div className="mt-3 text-2xl font-extrabold font-mono-num" style={{ color: '#0F172A' }}>{k.value}</div>
+                        <div className="text-xs font-extrabold" style={{ color: '#0F172A' }}>{k.label}</div>
+                        <div className="text-[10.5px] font-semibold mt-0.5" style={{ color: k.color }}>{k.sub}</div>
+                      </button>
+                    ))}
                   </div>
-                  <div className="mt-3 text-2xl font-extrabold font-mono-num" style={{ color: '#0F172A' }}>{k.value}</div>
-                  <div className="text-xs font-extrabold" style={{ color: '#0F172A' }}>{k.label}</div>
-                  <div className="text-[10.5px] font-semibold mt-0.5" style={{ color: k.color }}>{k.sub}</div>
-                </button>
-              ))}
-            </div>
-          )}
+                )}
+              </div>
+            )}
+          </div>
 
           {/* Dual Analytical Row: Application Progress (5) + Request IDs & Onboarding (7) */}
           <div className="grid md:grid-cols-12 gap-4 items-stretch">

@@ -120,6 +120,16 @@ const HRMS_HELP_GUIDES: Record<string, HelpGuide> = {
     ],
     tip: 'Once a Recruiter is assigned, candidates can be tracked live in the Employer ATS Pipeline Board.',
   },
+  '/referrals': {
+    title: 'External Candidate Referral Guide',
+    summary: 'Refer talented friends or former colleagues outside the organization to any open company role.',
+    steps: [
+      'Click "Refer External Candidate" or pick any live role from the Quick Refer ribbon.',
+      'Enter candidate contact details, experience, LinkedIn/resume link, and why they fit.',
+      'Track referral status from Submitted → Screening → Interviewing → Offered → Hired & Bonus Paid.',
+    ],
+    tip: 'Every hired referral automatically qualifies for the employee referral reward payout.',
+  },
   '/learning': {
     title: 'Learning & Certifications Guide',
     summary: 'Track assigned courses, certifications, and learning budgets.',
@@ -159,6 +169,16 @@ const HRMS_HELP_GUIDES: Record<string, HelpGuide> = {
       'Check back each quarter for updated HR policy versions.',
     ],
     tip: 'Bookmark this page before planning long weekends with your team.',
+  },
+  '/exits': {
+    title: 'Exit Formalities & Offboarding Guide',
+    summary: 'Submit resignation, track notice period, department clearances, FnF settlement & relieving letter.',
+    steps: [
+      'Submit your resignation with preferred notice period and handover colleague.',
+      'Track real-time sign-offs from IT, Manager/KT, Finance, Admin, and Client Org (if deployed).',
+      'Update handover notes and exit feedback — once completed, your Relieving Letter status updates here.',
+    ],
+    tip: 'You can withdraw your resignation directly from this page while in Initiated or Notice Period stage.',
   },
 };
 

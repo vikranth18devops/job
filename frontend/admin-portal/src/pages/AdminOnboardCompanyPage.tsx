@@ -111,12 +111,16 @@ export const AdminOnboardCompanyPage: React.FC = () => {
     owner_email: '',
     owner_mobile: '',
     owner_password: 'HireSphere@2026!',
-    verify_immediately: true,
-    issue_license: true,
+    verify_immediately: false,
+    issue_license: false,
     license_tier: 'company_growth',
     max_recruiter_seats: 15,
     max_active_jobs: 40,
     validity_days: 365,
+    payment_method: 'upi',
+    payment_amount_inr: 59999,
+    payment_reference: '',
+    payment_payer: '',
   });
 
   const stepIndex = STEPS.findIndex((s) => s.id === step);
@@ -227,7 +231,9 @@ export const AdminOnboardCompanyPage: React.FC = () => {
   };
 
   if (createdResult) {
-    const loginCard = `HireSphere Employer ATS Login\nCompany: ${createdResult.company_name}\nCode: ${createdResult.company_code || '—'}\nPortal: http://127.0.0.1:5194/login\nEmail: ${createdResult.owner_email}\nPassword: ${createdResult.owner_password}${createdResult.license_key ? `\nLicense Key: ${createdResult.license_key}` : ''}`;
+    const atsUrl = createdResult.ats_url || `http://127.0.0.1:5194/c/${createdResult.slug || ''}`;
+    const hrmsUrl = createdResult.hrms_url || `http://127.0.0.1:5196/c/${createdResult.slug || ''}`;
+    const loginCard = `HireSphere Employer Login\nCompany: ${createdResult.company_name}\nCode: ${createdResult.company_code || '—'}\nATS Portal: ${atsUrl}\nEmployee HRMS Portal: ${hrmsUrl}\nEmail: ${createdResult.owner_email}\nPassword: ${createdResult.owner_password}${createdResult.license_key ? `\nLicense Key: ${createdResult.license_key}` : ''}`;
     return (
       <div className="max-w-3xl mx-auto py-8 space-y-6">
         <div
@@ -449,7 +455,42 @@ export const AdminOnboardCompanyPage: React.FC = () => {
                   ]}
                 />
                 <Input label="Founded Year" type="number" placeholder="2021" value={ob.founded_year} onChange={(e) => setOb({ ...ob, founded_year: e.target.value })} />
-                <Input label="Logo URL (optional)" placeholder="https://company.in/logo.png" value={ob.logo_url} onChange={(e) => setOb({ ...ob, logo_url: e.target.value })} />
+                <div className="space-y-1.5">
+                  <span className="block text-xs font-semibold" style={{ color: 'var(--hs-ink)' }}>Company Logo (optional)</span>
+                  <div className="flex items-center gap-2.5">
+                    {ob.logo_url && (
+                      <img src={ob.logo_url} alt="Logo preview" className="w-10 h-10 rounded-xl object-cover border shrink-0 bg-white" style={{ borderColor: 'var(--hs-border)' }} />
+                    )}
+                    <label className="flex-1 cursor-pointer px-3 py-2 rounded-xl border border-dashed border-slate-300 hover:border-sky-500 hover:bg-sky-50/40 text-xs font-bold text-slate-700 text-center transition">
+                      <span>{ob.logo_url ? 'Change Logo File' : 'Upload Logo (PNG / JPG / SVG)'}</span>
+                      <input
+                        type="file"
+                        accept="image/png,image/jpeg,image/webp,image/svg+xml"
+                        className="hidden"
+                        onChange={(e) => {
+                          const file = e.target.files?.[0];
+                          if (!file) return;
+                          if (file.size > 2 * 1024 * 1024) {
+                            toast('Logo image must be under 2 MB.', 'error');
+                            return;
+                          }
+                          const reader = new FileReader();
+                          reader.onload = () => setOb((prev) => ({ ...prev, logo_url: String(reader.result || '') }));
+                          reader.readAsDataURL(file);
+                        }}
+                      />
+                    </label>
+                    {ob.logo_url && (
+                      <button
+                        type="button"
+                        onClick={() => setOb({ ...ob, logo_url: '' })}
+                        className="px-2.5 py-2 rounded-xl border border-rose-200 bg-rose-50 text-rose-700 text-xs font-bold hover:bg-rose-100"
+                      >
+                        Remove
+                      </button>
+                    )}
+                  </div>
+                </div>
               </div>
 
               {/* Brand Color Swatch Picker */}
@@ -636,41 +677,20 @@ export const AdminOnboardCompanyPage: React.FC = () => {
           {step === 'license' && (
             <div className="space-y-5">
               <div>
-                <h2 className="text-lg font-extrabold" style={{ color: 'var(--hs-ink)' }}>Verification &amp; Company License</h2>
-                <p className="text-xs" style={{ color: 'var(--hs-muted)' }}>Configure instant verification and auto-issue a license key with seat and job limits.</p>
+                <h2 className="text-lg font-extrabold" style={{ color: 'var(--hs-ink)' }}>Plan &amp; Payment Details</h2>
+                <p className="text-xs" style={{ color: 'var(--hs-muted)' }}>
+                  Select the plan tier and record payment details. Once payment is confirmed by Master Admin, the company is verified, the License Key is generated, and the Welcome &amp; Module Tutorials email is sent.
+                </p>
               </div>
 
-              <div className="grid sm:grid-cols-2 gap-3">
-                <label
-                  className="p-4 rounded-2xl border cursor-pointer flex items-start gap-3 transition"
-                  style={{
-                    backgroundColor: ob.verify_immediately ? 'var(--hs-jade-soft)' : 'var(--hs-surface-alt)',
-                    borderColor: ob.verify_immediately ? 'var(--hs-jade)' : 'var(--hs-border)',
-                  }}
-                >
-                  <input type="checkbox" className="mt-1" checked={ob.verify_immediately} onChange={(e) => setOb({ ...ob, verify_immediately: e.target.checked })} />
-                  <div>
-                    <div className="text-sm font-extrabold" style={{ color: 'var(--hs-ink)' }}>Verify Immediately</div>
-                    <div className="text-[11px]" style={{ color: 'var(--hs-muted)' }}>Allows publishing jobs right away with Verified badge.</div>
-                  </div>
-                </label>
-
-                <label
-                  className="p-4 rounded-2xl border cursor-pointer flex items-start gap-3 transition"
-                  style={{
-                    backgroundColor: ob.issue_license ? 'var(--hs-saffron-soft)' : 'var(--hs-surface-alt)',
-                    borderColor: ob.issue_license ? 'var(--hs-saffron)' : 'var(--hs-border)',
-                  }}
-                >
-                  <input type="checkbox" className="mt-1" checked={ob.issue_license} onChange={(e) => setOb({ ...ob, issue_license: e.target.checked })} />
-                  <div>
-                    <div className="text-sm font-extrabold" style={{ color: 'var(--hs-ink)' }}>Auto-Issue License Key</div>
-                    <div className="text-[11px]" style={{ color: 'var(--hs-muted)' }}>Generates an active company license immediately.</div>
-                  </div>
-                </label>
+              <div className="p-4 rounded-2xl border-2 border-amber-200 bg-amber-50/70 flex items-start gap-3 text-xs text-amber-900">
+                <ShieldCheck className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+                <div>
+                  <strong>Payment-First Verification &amp; License Gate:</strong> No immediate verification or license key is issued on submit. After onboarding, Master Admin verifies payment inside <strong>Employers &amp; Verification Queue → Confirm Payment &amp; Issue Key</strong>.
+                </div>
               </div>
 
-              {ob.issue_license && (
+              {(
                 <div className="space-y-4">
                   <div className="grid sm:grid-cols-3 gap-3">
                     {TIER_CARDS.map((t) => {
@@ -679,7 +699,14 @@ export const AdminOnboardCompanyPage: React.FC = () => {
                         <button
                           key={t.id}
                           type="button"
-                          onClick={() => setOb({ ...ob, license_tier: t.id, max_recruiter_seats: t.seats, max_active_jobs: t.jobs, validity_days: t.days })}
+                          onClick={() => setOb({
+                            ...ob,
+                            license_tier: t.id,
+                            max_recruiter_seats: t.seats,
+                            max_active_jobs: t.jobs,
+                            validity_days: t.days,
+                            payment_amount_inr: t.id === 'company_enterprise' ? 149999 : t.id === 'company_starter' ? 24999 : 59999,
+                          })}
                           className="text-left p-4 rounded-2xl border-2 transition space-y-2"
                           style={{
                             borderColor: active ? 'var(--hs-saffron)' : 'var(--hs-border)',
@@ -709,6 +736,75 @@ export const AdminOnboardCompanyPage: React.FC = () => {
                   </div>
 
                   <Input label="License Notes (optional)" placeholder="e.g. Annual contract #HS-2026-014" value={ob.license_notes} onChange={(e) => setOb({ ...ob, license_notes: e.target.value })} />
+
+                  {/* Payment Options (Dummy / Sandbox Billing) */}
+                  <div className="rounded-2xl border-2 border-emerald-200 bg-emerald-50/40 p-4 space-y-3.5">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <div className="text-xs font-extrabold uppercase tracking-wider text-emerald-900">
+                          Payment Options (Dummy / Test Details)
+                        </div>
+                        <p className="text-[11px] text-emerald-800/80 mt-0.5">
+                          License key is generated <strong>only after Master Admin confirms payment</strong> in the Employers Queue.
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setOb((prev) => ({
+                          ...prev,
+                          payment_reference: `UTR${new Date().toISOString().slice(0, 10).replace(/-/g, '')}${Math.floor(100000 + Math.random() * 899999)}`,
+                          payment_payer: prev.payment_payer || `${prev.company_name || 'Company'} Corp · HDFC ****4821`,
+                          payment_amount_inr: prev.license_tier === 'company_enterprise' ? 149999 : prev.license_tier === 'company_starter' ? 24999 : 59999,
+                        }))}
+                        className="px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-extrabold transition"
+                      >
+                        Fill Dummy Payment
+                      </button>
+                    </div>
+
+                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                      {[
+                        { id: 'upi', label: 'UPI' },
+                        { id: 'neft', label: 'NEFT / RTGS' },
+                        { id: 'card', label: 'Corp Card' },
+                        { id: 'po', label: 'Cheque / PO' },
+                      ].map((pm) => (
+                        <button
+                          key={pm.id}
+                          type="button"
+                          onClick={() => setOb({ ...ob, payment_method: pm.id })}
+                          className={`px-3 py-2 rounded-xl border text-xs font-extrabold transition ${
+                            ob.payment_method === pm.id
+                              ? 'bg-emerald-600 text-white border-emerald-600 shadow-sm'
+                              : 'bg-white text-slate-700 border-emerald-200 hover:bg-emerald-50'
+                          }`}
+                        >
+                          {pm.label}
+                        </button>
+                      ))}
+                    </div>
+
+                    <div className="grid sm:grid-cols-3 gap-3">
+                      <Input
+                        label="Amount (INR)"
+                        type="number"
+                        value={ob.payment_amount_inr}
+                        onChange={(e) => setOb({ ...ob, payment_amount_inr: Number(e.target.value) })}
+                      />
+                      <Input
+                        label="Dummy UTR / Txn Ref"
+                        placeholder="e.g. UTR20261230881234"
+                        value={ob.payment_reference}
+                        onChange={(e) => setOb({ ...ob, payment_reference: e.target.value })}
+                      />
+                      <Input
+                        label="Payer / Bank / UPI ID"
+                        placeholder="e.g. HDFC ****4821"
+                        value={ob.payment_payer}
+                        onChange={(e) => setOb({ ...ob, payment_payer: e.target.value })}
+                      />
+                    </div>
+                  </div>
                 </div>
               )}
             </div>

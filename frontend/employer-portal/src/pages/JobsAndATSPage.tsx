@@ -963,8 +963,12 @@ export const CreateJobPage: React.FC = () => {
   const [form, setForm] = useState({
     title: '', department_name: 'Engineering', category_name: 'Software Engineering',
     city: 'Bengaluru', work_mode: 'hybrid', employment_type: 'full_time',
+    vacancies: 1, job_level: 'Mid-Level', requisition_status: 'Approved',
+    job_summary: '', responsibilities_text: '',
     min_experience: 2, max_experience: 6, salary_min: 1800000, salary_max: 3200000,
-    currency: 'INR', skills: 'Python, FastAPI, React, PostgreSQL', description: '',
+    currency: 'INR', skills: 'Python, FastAPI, React, PostgreSQL',
+    preferred_skills: '', certifications: '',
+    description: '',
     is_featured: false, is_urgent: false, publish_now: true, question: 'What is your current notice period?',
   });
   const [timingMode, setTimingMode] = useState<'now' | 'schedule' | 'draft'>('now');
@@ -994,14 +998,30 @@ export const CreateJobPage: React.FC = () => {
   const createMut = useMutation({
     mutationFn: () => {
       if (form.title.trim().length < 3) throw new Error('Enter a job title (minimum 3 characters).');
-      if (form.description.trim().length < 20) throw new Error('Add a job description (minimum 20 characters) or click Generate JD.');
+      if (form.job_summary.trim().length < 15) throw new Error('Job Summary is mandatory (minimum 15 characters).');
+      const responsibilities = form.responsibilities_text.split('\n').map((s) => s.trim()).filter(Boolean);
+      if (responsibilities.length === 0) throw new Error('Roles & Responsibilities is mandatory (add at least one item).');
+      const reqSkills = form.skills.split(',').map((s) => s.trim()).filter(Boolean);
+      if (reqSkills.length === 0) throw new Error('Required Skills is mandatory.');
+      const prefSkills = form.preferred_skills.split(',').map((s) => s.trim()).filter(Boolean);
+      if (prefSkills.length === 0) throw new Error('Preferred Skills is mandatory.');
+      const certs = form.certifications.split(',').map((s) => s.trim()).filter(Boolean);
+      if (certs.length === 0) throw new Error('Certifications is mandatory.');
+      const finalDesc = form.description.trim().length >= 20
+        ? form.description
+        : `${form.job_summary.trim()}\n\nRoles & Responsibilities:\n${responsibilities.map((r) => `• ${r}`).join('\n')}`;
       return api.post('/jobs', {
         ...form,
+        description: finalDesc,
+        responsibilities,
+        vacancies: Math.max(1, Number(form.vacancies) || 1),
         publish_now: timingMode === 'now',
         scheduled_publish_at: timingMode === 'schedule' && schedAt ? new Date(schedAt).toISOString() : null,
         duration_days: Number(durationDays) || policy.default_duration_days,
         deadline_at: policy.auto_close_enabled && deadlineAt ? new Date(deadlineAt).toISOString() : null,
-        skills: form.skills.split(',').map((s) => s.trim()).filter(Boolean),
+        skills: reqSkills,
+        preferred_skills: prefSkills,
+        certifications: certs,
         benefits: ['Health Cover', 'Hybrid Flexibility', 'Learning Budget'],
         questions: form.question ? [{ question_text: form.question, question_type: 'text', is_required: true }] : [],
       });
@@ -1063,35 +1083,146 @@ export const CreateJobPage: React.FC = () => {
         </div>
       </Card>
 
-      <Card className="space-y-4">
-        <div className="grid sm:grid-cols-2 gap-4">
-          <Input label="Reference Job ID (Auto-generated)" value={nextRef?.next_reference_id || 'Generating…'} readOnly />
-          <Input label="Job Title *" placeholder="Senior FastAPI Engineer" value={form.title} onChange={(e) => setForm({ ...form, title: e.target.value })} required />
-          <Input label="Department" value={form.department_name} onChange={(e) => setForm({ ...form, department_name: e.target.value })} />
-          <Input label="City" value={form.city} onChange={(e) => setForm({ ...form, city: e.target.value })} />
-          <Select label="Work Mode" value={form.work_mode} onChange={(e) => setForm({ ...form, work_mode: e.target.value })} options={[
-            { value: 'hybrid', label: 'Hybrid' }, { value: 'remote', label: 'Remote' }, { value: 'office', label: 'On-Site' },
-          ]} />
-          <Select label="Employment Type" value={form.employment_type} onChange={(e) => setForm({ ...form, employment_type: e.target.value })} options={[
-            { value: 'full_time', label: 'Full Time' }, { value: 'contract', label: 'Contract' },
-            { value: 'internship', label: 'Internship' }, { value: 'freelance', label: 'Freelance' },
-          ]} />
-          <Select label="Category" value={form.category_name} onChange={(e) => setForm({ ...form, category_name: e.target.value })} options={[
-            { value: 'Software Engineering', label: 'Software Engineering' }, { value: 'Data & AI', label: 'Data & AI' },
-            { value: 'Product & Design', label: 'Product & Design' }, { value: 'Cloud & DevSecOps', label: 'Cloud & DevSecOps' },
-            { value: 'People & HR', label: 'People & HR' },
-          ]} />
-          <Input label="Min Experience (yrs)" type="number" value={form.min_experience} onChange={(e) => setForm({ ...form, min_experience: Number(e.target.value) })} />
-          <Input label="Max Experience (yrs)" type="number" value={form.max_experience} onChange={(e) => setForm({ ...form, max_experience: Number(e.target.value) })} />
-          <Input label="Salary Min" type="number" value={form.salary_min} onChange={(e) => setForm({ ...form, salary_min: Number(e.target.value) })} />
-          <Input label="Salary Max" type="number" value={form.salary_max} onChange={(e) => setForm({ ...form, salary_max: Number(e.target.value) })} />
+      <div className="space-y-4">
+        {/* Section 01: Role Identity & Requisition */}
+        <div className="rounded-2xl border-2 border-blue-200 border-l-4 border-l-blue-600 bg-white p-5 shadow-sm space-y-4">
+          <div className="flex items-center justify-between gap-2 pb-2.5 border-b border-blue-100">
+            <div className="text-xs font-extrabold uppercase tracking-wider text-blue-700">
+              01 · Role Identity & Requisition
+            </div>
+            <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-blue-50 text-blue-700 border border-blue-200">Required</span>
+          </div>
+          <div className="grid sm:grid-cols-2 gap-4">
+            <Input label="Reference Job ID (Auto-generated)" value={nextRef?.next_reference_id || 'Generating…'} readOnly />
+            <Input label="Job Title *" placeholder="Senior FastAPI Engineer" value={form.title} onChange={(e) => setForm({ ...form, title: e.target.value })} required />
+            <Input label="Department" value={form.department_name} onChange={(e) => setForm({ ...form, department_name: e.target.value })} />
+            <Input label="City" value={form.city} onChange={(e) => setForm({ ...form, city: e.target.value })} />
+            <Select label="Work Mode" value={form.work_mode} onChange={(e) => setForm({ ...form, work_mode: e.target.value })} options={[
+              { value: 'hybrid', label: 'Hybrid' }, { value: 'remote', label: 'Remote' }, { value: 'office', label: 'On-Site' },
+            ]} />
+            <Select label="Employment Type" value={form.employment_type} onChange={(e) => setForm({ ...form, employment_type: e.target.value })} options={[
+              { value: 'full_time', label: 'Full Time' },
+              { value: 'part_time', label: 'Part Time' },
+              { value: 'contract', label: 'Contract' },
+              { value: 'internship', label: 'Internship' },
+              { value: 'freelance', label: 'Freelance' },
+              { value: 'temporary', label: 'Temporary' },
+              { value: 'apprenticeship', label: 'Apprenticeship' },
+            ]} />
+            <Input
+              label="No. of Openings *"
+              type="number"
+              min={1}
+              value={form.vacancies}
+              onChange={(e) => setForm({ ...form, vacancies: Math.max(1, Number(e.target.value) || 1) })}
+            />
+            <Select label="Job Level *" value={form.job_level} onChange={(e) => setForm({ ...form, job_level: e.target.value })} options={[
+              { value: 'Entry Level', label: 'Entry Level (0–1 yrs)' },
+              { value: 'Junior', label: 'Junior (1–3 yrs)' },
+              { value: 'Mid-Level', label: 'Mid-Level (3–5 yrs)' },
+              { value: 'Senior', label: 'Senior (5–8 yrs)' },
+              { value: 'Lead / Principal', label: 'Lead / Principal (8–12 yrs)' },
+              { value: 'Manager / Sr Manager', label: 'Manager / Sr Manager' },
+              { value: 'Director / VP', label: 'Director / VP' },
+              { value: 'Executive / C-Suite', label: 'Executive / C-Suite' },
+            ]} />
+            <Select label="Requisition Status *" value={form.requisition_status} onChange={(e) => setForm({ ...form, requisition_status: e.target.value })} options={[
+              { value: 'Approved', label: 'Approved' },
+              { value: 'Pending Approval', label: 'Pending Approval' },
+              { value: 'New Headcount', label: 'New Headcount' },
+              { value: 'Replacement', label: 'Replacement / Backfill' },
+              { value: 'Urgent Backfill', label: 'Urgent Backfill' },
+              { value: 'On Hold', label: 'On Hold' },
+            ]} />
+            <Select label="Category" value={form.category_name} onChange={(e) => setForm({ ...form, category_name: e.target.value })} options={[
+              { value: 'Software Engineering', label: 'Software Engineering' }, { value: 'Data & AI', label: 'Data & AI' },
+              { value: 'Product & Design', label: 'Product & Design' }, { value: 'Cloud & DevSecOps', label: 'Cloud & DevSecOps' },
+              { value: 'People & HR', label: 'People & HR' },
+            ]} />
+          </div>
         </div>
-        <Input label="Skills (comma separated)" value={form.skills} onChange={(e) => setForm({ ...form, skills: e.target.value })} />
-        <div className="space-y-1.5">
-          <div className="flex items-center justify-between gap-2">
-            <span className="text-xs font-semibold" style={{ color: 'var(--hs-ink)' }}>
-              Job Description * <span className="font-normal" style={{ color: 'var(--hs-muted)' }}>({form.description.trim().length} chars · min 20)</span>
-            </span>
+
+        {/* Section 02: Experience & Compensation */}
+        <div className="rounded-2xl border-2 border-emerald-200 border-l-4 border-l-emerald-600 bg-white p-5 shadow-sm space-y-4">
+          <div className="flex items-center justify-between gap-2 pb-2.5 border-b border-emerald-100">
+            <div className="text-xs font-extrabold uppercase tracking-wider text-emerald-700">
+              02 · Experience & Compensation
+            </div>
+            <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200">CTC & Band</span>
+          </div>
+          <div className="grid sm:grid-cols-2 gap-4">
+            <Input label="Min Experience (yrs)" type="number" value={form.min_experience} onChange={(e) => setForm({ ...form, min_experience: Number(e.target.value) })} />
+            <Input label="Max Experience (yrs)" type="number" value={form.max_experience} onChange={(e) => setForm({ ...form, max_experience: Number(e.target.value) })} />
+            <Input label="Salary Min" type="number" value={form.salary_min} onChange={(e) => setForm({ ...form, salary_min: Number(e.target.value) })} />
+            <Input label="Salary Max" type="number" value={form.salary_max} onChange={(e) => setForm({ ...form, salary_max: Number(e.target.value) })} />
+          </div>
+        </div>
+
+        {/* Section 03: Job Summary & Roles & Responsibilities */}
+        <div className="rounded-2xl border-2 border-indigo-200 border-l-4 border-l-indigo-600 bg-white p-5 shadow-sm space-y-4">
+          <div className="flex items-center justify-between gap-2 pb-2.5 border-b border-indigo-100">
+            <div className="text-xs font-extrabold uppercase tracking-wider text-indigo-700">
+              03 · Job Summary & Roles & Responsibilities
+            </div>
+            <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-indigo-50 text-indigo-700 border border-indigo-200">Mandatory</span>
+          </div>
+          <Textarea
+            label="Job Summary *"
+            rows={3}
+            placeholder="Concise overview of the role, mission, and team impact..."
+            value={form.job_summary}
+            onChange={(e) => setForm({ ...form, job_summary: e.target.value })}
+            required
+          />
+          <Textarea
+            label="Roles & Responsibilities * (one bullet per line)"
+            rows={4}
+            placeholder={'Design and build scalable APIs\nLead code reviews & architecture discussions\nMentor junior engineers'}
+            value={form.responsibilities_text}
+            onChange={(e) => setForm({ ...form, responsibilities_text: e.target.value })}
+            required
+          />
+        </div>
+
+        {/* Section 04: Skills & Certifications */}
+        <div className="rounded-2xl border-2 border-purple-200 border-l-4 border-l-purple-600 bg-white p-5 shadow-sm space-y-4">
+          <div className="flex items-center justify-between gap-2 pb-2.5 border-b border-purple-100">
+            <div className="text-xs font-extrabold uppercase tracking-wider text-purple-700">
+              04 · Required Skills, Preferred Skills & Certifications
+            </div>
+            <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-purple-50 text-purple-700 border border-purple-200">Mandatory</span>
+          </div>
+          <div className="grid sm:grid-cols-2 gap-4">
+            <Input
+              label="Required Skills * (comma-separated)"
+              placeholder="Python, FastAPI, React, PostgreSQL"
+              value={form.skills}
+              onChange={(e) => setForm({ ...form, skills: e.target.value })}
+              required
+            />
+            <Input
+              label="Preferred Skills * (comma-separated)"
+              placeholder="Docker, Kubernetes, GraphQL, Redis"
+              value={form.preferred_skills}
+              onChange={(e) => setForm({ ...form, preferred_skills: e.target.value })}
+              required
+            />
+          </div>
+          <Input
+            label="Certifications * (comma-separated — enter 'None' if optional)"
+            placeholder="AWS Certified Solutions Architect, CKA, ISTQB"
+            value={form.certifications}
+            onChange={(e) => setForm({ ...form, certifications: e.target.value })}
+            required
+          />
+        </div>
+
+        {/* Section 05: Job Description, Screening & Visibility */}
+        <div className="rounded-2xl border-2 border-amber-200 border-l-4 border-l-amber-500 bg-white p-5 shadow-sm space-y-4">
+          <div className="flex items-center justify-between gap-2 pb-2.5 border-b border-amber-100">
+            <div className="text-xs font-extrabold uppercase tracking-wider text-amber-700">
+              05 · Job Description, Screening & Visibility
+            </div>
             <button
               type="button"
               onClick={genJD}
@@ -1101,20 +1232,24 @@ export const CreateJobPage: React.FC = () => {
               <Sparkles className="w-3.5 h-3.5" /> Auto-Draft with AI
             </button>
           </div>
-          <Textarea
-            placeholder="Describe the role overview, responsibilities, required skills, and what success looks like in this position..."
-            value={form.description}
-            onChange={(e) => setForm({ ...form, description: e.target.value })}
-            rows={7}
-            required
-          />
-          {aiNote && <p className="text-[11px]" style={{ color: 'var(--hs-orchid)' }}>{aiNote}</p>}
-        </div>
-        <Input label="Screening Question" value={form.question} onChange={(e) => setForm({ ...form, question: e.target.value })} />
+          <div className="space-y-1.5">
+            <span className="text-xs font-semibold" style={{ color: 'var(--hs-ink)' }}>
+              Job Description <span className="font-normal" style={{ color: 'var(--hs-muted)' }}>({form.description.trim().length} chars · auto-built from Summary & Responsibilities if blank)</span>
+            </span>
+            <Textarea
+              placeholder="Describe the role overview, responsibilities, required skills, and what success looks like in this position..."
+              value={form.description}
+              onChange={(e) => setForm({ ...form, description: e.target.value })}
+              rows={7}
+            />
+            {aiNote && <p className="text-[11px]" style={{ color: 'var(--hs-orchid)' }}>{aiNote}</p>}
+          </div>
+          <Input label="Screening Question" value={form.question} onChange={(e) => setForm({ ...form, question: e.target.value })} />
 
-        <div className="flex flex-wrap gap-5 text-xs pt-2">
-          <label className="flex items-center gap-2"><input type="checkbox" checked={form.is_featured} onChange={(e) => setForm({ ...form, is_featured: e.target.checked })} /> Featured promotion</label>
-          <label className="flex items-center gap-2"><input type="checkbox" checked={form.is_urgent} onChange={(e) => setForm({ ...form, is_urgent: e.target.checked })} /> Urgent hiring badge</label>
+          <div className="flex flex-wrap gap-5 text-xs pt-2">
+            <label className="flex items-center gap-2"><input type="checkbox" checked={form.is_featured} onChange={(e) => setForm({ ...form, is_featured: e.target.checked })} /> Featured promotion</label>
+            <label className="flex items-center gap-2"><input type="checkbox" checked={form.is_urgent} onChange={(e) => setForm({ ...form, is_urgent: e.target.checked })} /> Urgent hiring badge</label>
+          </div>
         </div>
 
         {/* Plan-Aware Publishing Schedule */}
@@ -1190,7 +1325,7 @@ export const CreateJobPage: React.FC = () => {
           <Button variant="outline" onClick={checkSafety}>Run Safety Check</Button>
           <Button variant="saffron" loading={createMut.isPending} onClick={() => createMut.mutate()}>Save & Submit Job</Button>
         </div>
-      </Card>
+      </div>
         </div>
 
         {/* Sticky Live Posting Preview Rail */}

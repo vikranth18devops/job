@@ -581,8 +581,69 @@ def _load_state(db: Session, company: Company) -> dict:
     return raw
 
 
+_LIFECYCLE_TO_REFERRAL_STATUS = {
+    "Recruitment Initiated": "candidate_submitted",
+    "Screening in Progress": "screening",
+    "On Hold": "screening",
+    "Interview Scheduled": "interviewing",
+    "Interview Completed": "interviewing",
+    "Under Evaluation": "interviewing",
+    "Selected": "interviewing",
+    "Offer Released": "offered",
+    "Offer Accepted": "offered",
+    "Offer Confirmed": "hired",
+    "Joining Confirmed": "hired",
+    "Rejected": "rejected",
+}
+
+
+def _sync_lifecycle_to_referrals(db: Session, company: Company, state: dict) -> int:
+    """Keep HRMS/ATS Referral Applications in sync whenever Screening & Interview updates a referred candidate."""
+    from sqlalchemy.orm.attributes import flag_modified
+
+    ref_key = f"hrms_referrals:{company.id}"
+    ps_ref = db.query(PlatformSetting).filter_by(key=ref_key).first()
+    if not ps_ref or not isinstance(ps_ref.value_json, list):
+        return 0
+    referrals = [dict(r) for r in ps_ref.value_json]
+    reqs = state.get("requests") or []
+    changed = 0
+    for ref in referrals:
+        ref_code = ref.get("ref_code")
+        ref_id = ref.get("id")
+        ref_email = (ref.get("candidate_email") or "").strip().lower()
+        ref_title = ref.get("job_title")
+        lc = next(
+            (
+                x for x in reqs
+                if (ref_code and x.get("recruitment_request_id") == ref_code)
+                or (ref_id and x.get("referral_id") == ref_id)
+                or (ref_email and (x.get("candidate_email") or "").strip().lower() == ref_email and x.get("job_title") == ref_title)
+            ),
+            None,
+        )
+        if not lc:
+            continue
+        lc_status = lc.get("status") or ""
+        mapped = _LIFECYCLE_TO_REFERRAL_STATUS.get(lc_status)
+        if not mapped:
+            continue
+        # Don't downgrade bonus_paid back to hired
+        if ref.get("status") == "bonus_paid" and mapped == "hired":
+            continue
+        if ref.get("status") != mapped:
+            ref["status"] = mapped
+            ref["updated_at"] = datetime.now(timezone.utc).isoformat()
+            changed += 1
+    if changed:
+        ps_ref.value_json = referrals
+        flag_modified(ps_ref, "value_json")
+    return changed
+
+
 def _save_state(db: Session, company: Company, state: dict) -> None:
     _set_json(db, _key(company.id), state, f"Enterprise ATS Onboarding & BGV state for {company.name}")
+    _sync_lifecycle_to_referrals(db, company, state)
 
 
 def _find_req(state: dict, rid: str) -> dict:

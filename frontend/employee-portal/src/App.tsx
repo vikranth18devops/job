@@ -2,7 +2,7 @@ import React from 'react';
 import { Navigate, Route, Routes } from 'react-router-dom';
 import {
   Banknote, Briefcase, CalendarCheck2, ClipboardList, Clock, Gift, GraduationCap, HelpCircle, Home,
-  Inbox, Laptop, Receipt, Target, Timer, UserCheck,
+  Inbox, Laptop, LogOut, Receipt, Target, Timer, UserCheck, UserPlus,
 } from 'lucide-react';
 import { CompanyLogo, PortalShell, useAuth } from '@hiresphere/shared-ui';
 import { EmployeeLoginPage } from './pages/EmployeeLoginPage';
@@ -12,6 +12,8 @@ import {
 } from './pages/EmployeePortalPages';
 import { MyBenefitsPage, MyInboxPage, MyLearningPage } from './pages/WorkdayPages';
 import { JobRequisitionsPage } from './pages/JobRequisitionsPage';
+import { ReferralsPage } from './pages/ReferralsPage';
+import { ExitFormalitiesPage } from './pages/ExitFormalitiesPage';
 import { HrmsHelpBanner } from './components/HrmsHelpBanner';
 
 const EmployeeBrand: React.FC<{ user: any; compact?: boolean }> = ({ user, compact }) => {
@@ -50,9 +52,11 @@ const ProtectedEmployeeLayout: React.FC<{ children: React.ReactNode }> = ({ chil
     { to: '/expenses', label: 'Expenses & Claims', group: 'Compensation', icon: <Receipt className="w-4 h-4" /> },
     { to: '/okrs', label: 'Goals & OKRs', group: 'Work & Growth', icon: <Target className="w-4 h-4" /> },
     { to: '/job-requisitions', label: 'Job Requisitions', group: 'Work & Growth', icon: <Briefcase className="w-4 h-4" /> },
+    { to: '/referrals', label: 'Refer a Friend', group: 'Work & Growth', icon: <UserPlus className="w-4 h-4" /> },
     { to: '/learning', label: 'Learning & Certs', group: 'Work & Growth', icon: <GraduationCap className="w-4 h-4" /> },
     { to: '/assets', label: 'My Assets & IT', group: 'Work & Growth', icon: <Laptop className="w-4 h-4" /> },
     { to: '/helpdesk', label: 'Helpdesk & Requests', group: 'Support & Info', icon: <HelpCircle className="w-4 h-4" /> },
+    { to: '/exits', label: 'Exit Formalities', group: 'Support & Info', icon: <LogOut className="w-4 h-4" /> },
     { to: '/policies', label: 'Policies & Holidays', group: 'Support & Info', icon: <ClipboardList className="w-4 h-4" /> },
   ];
 
@@ -75,6 +79,8 @@ export default function App() {
   return (
     <Routes>
       <Route path="/login" element={<EmployeeLoginPage />} />
+      <Route path="/c/:slug" element={<EmployeeLoginPage />} />
+      <Route path="/c/:slug/login" element={<EmployeeLoginPage />} />
       <Route path="/me" element={<ProtectedEmployeeLayout><MyDashboardPage /></ProtectedEmployeeLayout>} />
       <Route path="/inbox" element={<ProtectedEmployeeLayout><MyInboxPage /></ProtectedEmployeeLayout>} />
       <Route path="/profile" element={<ProtectedEmployeeLayout><MyProfilePage /></ProtectedEmployeeLayout>} />
@@ -86,9 +92,11 @@ export default function App() {
       <Route path="/expenses" element={<ProtectedEmployeeLayout><MyExpensesPage /></ProtectedEmployeeLayout>} />
       <Route path="/okrs" element={<ProtectedEmployeeLayout><MyOkrsPage /></ProtectedEmployeeLayout>} />
       <Route path="/job-requisitions" element={<ProtectedEmployeeLayout><JobRequisitionsPage /></ProtectedEmployeeLayout>} />
+      <Route path="/referrals" element={<ProtectedEmployeeLayout><ReferralsPage /></ProtectedEmployeeLayout>} />
       <Route path="/learning" element={<ProtectedEmployeeLayout><MyLearningPage /></ProtectedEmployeeLayout>} />
       <Route path="/assets" element={<ProtectedEmployeeLayout><MyAssetsPage /></ProtectedEmployeeLayout>} />
       <Route path="/helpdesk" element={<ProtectedEmployeeLayout><MyHelpdeskPage /></ProtectedEmployeeLayout>} />
+      <Route path="/exits" element={<ProtectedEmployeeLayout><ExitFormalitiesPage /></ProtectedEmployeeLayout>} />
       <Route path="/policies" element={<ProtectedEmployeeLayout><MyPoliciesPage /></ProtectedEmployeeLayout>} />
       <Route path="*" element={<Navigate to="/me" replace />} />
     </Routes>

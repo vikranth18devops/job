@@ -71,6 +71,11 @@ def _serialize_job(db: Session, j: Job, saved_ids: set[str] | None = None, cand:
         "employment_type": j.employment_type,
         "vacancies": j.vacancies,
         "joining_timeline": None if public_preview else j.joining_timeline,
+        "job_level": ((db.query(PlatformSetting).filter_by(key="jobs_extra_meta").first() or PlatformSetting(value_json={})).value_json or {}).get(j.id, {}).get("job_level") or "Mid-Level",
+        "requisition_status": ((db.query(PlatformSetting).filter_by(key="jobs_extra_meta").first() or PlatformSetting(value_json={})).value_json or {}).get(j.id, {}).get("requisition_status") or "Approved",
+        "job_summary": ((db.query(PlatformSetting).filter_by(key="jobs_extra_meta").first() or PlatformSetting(value_json={})).value_json or {}).get(j.id, {}).get("job_summary") or "",
+        "preferred_skills": ((db.query(PlatformSetting).filter_by(key="jobs_extra_meta").first() or PlatformSetting(value_json={})).value_json or {}).get(j.id, {}).get("preferred_skills") or [],
+        "certifications": ((db.query(PlatformSetting).filter_by(key="jobs_extra_meta").first() or PlatformSetting(value_json={})).value_json or {}).get(j.id, {}).get("certifications") or [],
         "status": j.status,
         "is_featured": j.is_featured,
         "is_urgent": j.is_urgent,
@@ -124,6 +129,11 @@ class JobCreateIn(BaseModel):
     work_mode: str = "hybrid"
     employment_type: str = "full_time"
     vacancies: int = 1
+    job_level: Optional[str] = "Mid-Level"
+    requisition_status: Optional[str] = "Approved"
+    job_summary: Optional[str] = ""
+    preferred_skills: list[str] = []
+    certifications: list[str] = []
     joining_timeline: Optional[str] = "30 Days"
     skills: list[str] = []
     benefits: list[str] = []
@@ -583,6 +593,23 @@ def create_job(payload: JobCreateIn, auth: AuthContext = Depends(require_permiss
     )
     db.add(j)
     db.flush()
+
+    if payload.job_level or payload.requisition_status:
+        from sqlalchemy.orm.attributes import flag_modified
+        ps_meta = db.query(PlatformSetting).filter_by(key="jobs_extra_meta").first()
+        meta_map = dict(ps_meta.value_json or {}) if ps_meta and isinstance(ps_meta.value_json, dict) else {}
+        meta_map[j.id] = {
+            "job_level": (payload.job_level or "Mid-Level").strip(),
+            "requisition_status": (payload.requisition_status or "Approved").strip(),
+            "job_summary": (payload.job_summary or "").strip(),
+            "preferred_skills": [s.strip() for s in (payload.preferred_skills or []) if s.strip()],
+            "certifications": [c.strip() for c in (payload.certifications or []) if c.strip()],
+        }
+        if ps_meta:
+            ps_meta.value_json = meta_map
+            flag_modified(ps_meta, "value_json")
+        else:
+            db.add(PlatformSetting(key="jobs_extra_meta", category="jobs", value_json=meta_map, description="Extra job posting metadata (job_level, requisition_status)"))
 
     for idx, sk in enumerate(payload.skills):
         if sk.strip():

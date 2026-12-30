@@ -95,6 +95,7 @@ class LoginIn(BaseModel):
     email: EmailStr
     password: str
     mfa_code: Optional[str] = None
+    license_key: Optional[str] = None
 
 
 class RefreshIn(BaseModel):
@@ -159,6 +160,25 @@ def _issue_session_tokens(db: Session, user: User, request: Request, company_id:
     }
 
 
+def _make_clean_company_slug(db: Session, company_name: str) -> str:
+    import re
+    base = re.sub(r"[^a-z0-9]+", "-", (company_name or "company").lower()).strip("-")[:64] or "company"
+    candidate = base
+    idx = 2
+    while db.query(Company).filter_by(slug=candidate).first() is not None:
+        candidate = f"{base}-{idx}"
+        idx += 1
+    return candidate
+
+
+def _portal_urls(slug: str) -> dict:
+    clean = (slug or "").strip().lower()
+    return {
+        "ats_url": f"http://127.0.0.1:5194/c/{clean}",
+        "hrms_url": f"http://127.0.0.1:5196/c/{clean}",
+    }
+
+
 def _serialize_user(ctx: AuthContext, db: Session | None = None) -> dict:
     u = ctx.user
     company_info = None
@@ -202,6 +222,7 @@ def _serialize_user(ctx: AuthContext, db: Session | None = None) -> dict:
                 "company_code": comp.company_code,
                 "name": comp.name,
                 "slug": comp.slug,
+                **_portal_urls(comp.slug),
                 "logo_url": comp.logo_url,
                 "brand_color": comp.brand_color or "#0D9488",
                 "industry": comp.industry,
@@ -313,8 +334,7 @@ def register_employer(payload: RegisterEmployerIn, request: Request, db: Session
     db.add(user)
     db.flush()
 
-    base_slug = "".join(ch if ch.isalnum() else "-" for ch in payload.company_name.lower()).strip("-")
-    slug = f"{base_slug[:80]}-{new_uuid()[:6]}"
+    slug = _make_clean_company_slug(db, payload.company_name)
     company = Company(
         name=payload.company_name.strip(),
         slug=slug,
@@ -363,14 +383,20 @@ def register_employer(payload: RegisterEmployerIn, request: Request, db: Session
     for code, name, color, order, mapped in DEFAULT_ATS_STAGES:
         db.add(RecruitmentStage(company_id=company.id, code=code, name=name, color=color, sort_order=order, mapped_candidate_status=mapped, is_terminal=code in ("hired", "rejected")))
 
-    notify_user(db, user.id, "employer_registered", "Company Workspace Created", f"{company.name} is registered. Complete verification to publish jobs publicly.", "/company", send_email=True, recipient_email=user.email)
+    urls = _portal_urls(company.slug)
+    notify_user(
+        db, user.id, "employer_registered",
+        f"Company Workspace Created — {company.name}",
+        f"{company.name} is registered!\nATS Portal: {urls['ats_url']}\nEmployee HRMS Portal: {urls['hrms_url']}\nComplete verification to publish jobs publicly.",
+        "/company", send_email=True, recipient_email=user.email,
+    )
     # Notify Master Super Admins of newly registered company for onboarding review
     for admin_u in db.query(User).filter_by(user_type="admin", is_active=True, is_deleted=False).limit(5).all():
-        notify_user(db, admin_u.id, "employer_registered", f"New Company Registered: {company.name}", f"{user.full_name} ({user.email}) registered {company.name} from {company.city or 'India'}.", "/employers")
+        notify_user(db, admin_u.id, "employer_registered", f"New Company Registered: {company.name}", f"{user.full_name} ({user.email}) registered {company.name} from {company.city or 'India'}. ATS: {urls['ats_url']} · HRMS: {urls['hrms_url']}", "/employers")
     tokens = _issue_session_tokens(db, user, request, company_id=company.id)
-    log_audit(db, "auth.register.employer", "company", company.id, company_id=company.id, request=request, new_value={"company": company.name, "owner_email": user.email, "source": "self_service"})
+    log_audit(db, "auth.register.employer", "company", company.id, company_id=company.id, request=request, new_value={"company": company.name, "slug": company.slug, "ats_url": urls["ats_url"], "hrms_url": urls["hrms_url"], "owner_email": user.email, "source": "self_service"})
     db.commit()
-    return ok({**tokens, "company": {"id": company.id, "name": company.name, "verification_status": company.verification_status}}, "Employer workspace created")
+    return ok({**tokens, "company": {"id": company.id, "name": company.name, "slug": company.slug, "company_code": company.company_code, **urls, "verification_status": company.verification_status}}, "Employer workspace created with dedicated ATS & HRMS URLs")
 
 
 @router.post("/login")
@@ -399,6 +425,76 @@ def login(payload: LoginIn, request: Request, db: Session = Depends(get_db)):
                 db.add(LoginHistory(user_id=user.id, email=email, ip_address=ip, user_agent=ua, auth_method="mfa", success=False, failure_reason="invalid_mfa"))
                 db.commit()
                 raise AppError("Invalid MFA verification code", 401, "INVALID_MFA")
+
+    # Strict Payment-First & License Key Gate for Employer ATS & Employee HRMS logins
+    ctx_check = load_auth_context(db, user)
+    if ctx_check.company_id and user.user_type != "admin":
+        from app.models import License, PlatformSetting
+        from sqlalchemy.orm.attributes import flag_modified
+
+        # 1) Block ALL logins (ATS & HRMS) while onboarding payment is awaiting Master Admin confirmation
+        ps_pay = db.query(PlatformSetting).filter_by(key="company_onboarding_payments").first()
+        pay_map = dict(ps_pay.value_json or {}) if ps_pay and isinstance(ps_pay.value_json, dict) else {}
+        pay_info = pay_map.get(ctx_check.company_id) or {}
+        if pay_info and pay_info.get("status") != "confirmed":
+            db.add(LoginHistory(user_id=user.id, email=email, ip_address=ip, user_agent=ua, success=False, failure_reason="payment_pending_confirmation"))
+            db.commit()
+            raise AppError(
+                "Payment confirmation is pending. ATS & HRMS portal access will be unlocked only after Master Admin confirms payment and issues your License Key.",
+                403,
+                "PAYMENT_PENDING_CONFIRMATION",
+            )
+
+        # 2) First-time Employer License Key activation gate
+        if "employer_owner" in ctx_check.roles or user.user_type == "employer":
+            ps_pend = db.query(PlatformSetting).filter_by(key="company_license_pending").first()
+            pend_map = dict(ps_pend.value_json or {}) if ps_pend and isinstance(ps_pend.value_json, dict) else {}
+            if ctx_check.company_id in pend_map:
+                entered = (payload.license_key or "").strip().upper()
+                if not entered:
+                    raise AppError(
+                        "First-time employer login requires your Company License Key issued during onboarding.",
+                        403,
+                        "LICENSE_KEY_REQUIRED",
+                    )
+                lic_match = (
+                    db.query(License)
+                    .filter(
+                        License.company_id == ctx_check.company_id,
+                        License.status == "active",
+                    )
+                    .all()
+                )
+                valid_keys = {(l.license_key or "").strip().upper() for l in lic_match if l.license_key}
+                expected = str((pend_map.get(ctx_check.company_id) or {}).get("expected_license_key") or "").strip().upper()
+                if expected:
+                    valid_keys.add(expected)
+                if entered not in valid_keys:
+                    db.add(LoginHistory(user_id=user.id, email=email, ip_address=ip, user_agent=ua, success=False, failure_reason="invalid_license_key"))
+                    db.commit()
+                    raise AppError(
+                        "Invalid or inactive Company License Key. Please enter the exact key provided during onboarding.",
+                        403,
+                        "INVALID_LICENSE_KEY",
+                    )
+                # Mark company license activated on first valid login
+                pend_map.pop(ctx_check.company_id, None)
+                ps_pend.value_json = pend_map
+                flag_modified(ps_pend, "value_json")
+
+                ps_act = db.query(PlatformSetting).filter_by(key="company_license_activated").first()
+                act_map = dict(ps_act.value_json or {}) if ps_act and isinstance(ps_act.value_json, dict) else {}
+                act_map[ctx_check.company_id] = {
+                    "license_key": entered,
+                    "activated_by": user.email,
+                    "activated_at": datetime.now(timezone.utc).isoformat(),
+                }
+                if ps_act:
+                    ps_act.value_json = act_map
+                    flag_modified(ps_act, "value_json")
+                else:
+                    db.add(PlatformSetting(key="company_license_activated", category="licensing", value_json=act_map, description="Companies that completed first-time license key activation"))
+                log_audit(db, "auth.license.activated", "company", ctx_check.company_id, company_id=ctx_check.company_id, request=request, new_value={"license_key": entered, "owner_email": user.email})
 
     db.add(LoginHistory(user_id=user.id, email=email, ip_address=ip, user_agent=ua, auth_method="mfa" if user.mfa_enabled else "password", success=True))
     tokens = _issue_session_tokens(db, user, request)
@@ -432,6 +528,61 @@ def logout(auth: AuthContext = Depends(get_current_auth), db: Session = Depends(
             sess.is_revoked = True
             db.commit()
     return ok(None, "Logged out successfully")
+
+
+@router.get("/company-portal/{slug}")
+def public_company_portal(slug: str, db: Session = Depends(get_db)):
+    """Public tenant lookup so /c/<company-slug> renders branded ATS & HRMS login portals."""
+    clean = (slug or "").strip().lower()
+    comp = (
+        db.query(Company)
+        .filter(Company.is_deleted.is_(False), Company.slug == clean)
+        .first()
+    )
+    if not comp:
+        comp = (
+            db.query(Company)
+            .filter(Company.is_deleted.is_(False))
+            .filter((Company.slug.ilike(f"{clean}%")) | (Company.company_code.ilike(clean)))
+            .first()
+        )
+    if not comp:
+        raise AppError("Company portal not found.", 404, "COMPANY_PORTAL_NOT_FOUND")
+
+    from app.models import License, PlatformSetting
+    ps_pend = db.query(PlatformSetting).filter_by(key="company_license_pending").first()
+    pend_map = (ps_pend.value_json or {}) if ps_pend and isinstance(ps_pend.value_json, dict) else {}
+    ps_act = db.query(PlatformSetting).filter_by(key="company_license_activated").first()
+    act_map = (ps_act.value_json or {}) if ps_act and isinstance(ps_act.value_json, dict) else {}
+
+    active_lic = (
+        db.query(License)
+        .filter(License.company_id == comp.id, License.status == "active")
+        .order_by(License.created_at.desc())
+        .first()
+    )
+    lic_pending = comp.id in pend_map
+    act_info = act_map.get(comp.id) or {}
+    lic_activated = (comp.id in act_map) or (not lic_pending and bool(active_lic))
+    renews_at = active_lic.expires_at.isoformat() if (active_lic and active_lic.expires_at) else None
+
+    return ok({
+        "id": comp.id,
+        "name": comp.name,
+        "slug": comp.slug,
+        "company_code": comp.company_code,
+        "logo_url": comp.logo_url,
+        "brand_color": comp.brand_color or "#0D9488",
+        "industry": comp.industry,
+        "city": comp.city,
+        "country": comp.country,
+        "tagline": comp.tagline,
+        "license_pending": lic_pending,
+        "license_activated": lic_activated,
+        "license_activated_at": act_info.get("activated_at"),
+        "license_renews_at": renews_at,
+        **_portal_urls(comp.slug),
+    })
 
 
 @router.get("/me")

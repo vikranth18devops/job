@@ -10,6 +10,7 @@ import { DashboardPage } from './pages/DashboardPage';
 import { JobsPage } from './pages/JobsPage';
 import { ApplicationsPage } from './pages/ApplicationsPage';
 import { CandidateOnboardingPage } from './pages/CandidateOnboardingPage';
+import { ReferralApplyPage } from './pages/ReferralApplyPage';
 import { ProfilePage } from './pages/CareerProfilePage';
 import { ResumeManagerPage } from './pages/ProfileAndResumePage';
 import {
@@ -47,6 +48,7 @@ export default function App() {
       <Route path="/login" element={<AuthPage />} />
       <Route path="/auth/callback/:provider" element={<OAuthCallbackPage />} />
       <Route path="/explore" element={<PublicJobsPage />} />
+      <Route path="/referral-apply/:refCode" element={<ReferralApplyPage />} />
       <Route path="/" element={<RootRoute />} />
       <Route path="/jobs" element={<ProtectedLayout><JobsPage /></ProtectedLayout>} />
       <Route path="/recommended" element={<ProtectedLayout><RecommendedPage /></ProtectedLayout>} />

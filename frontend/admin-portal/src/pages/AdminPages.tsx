@@ -17,6 +17,43 @@ export const AdminEntitiesPage: React.FC<{ tab: 'candidates' | 'employers' | 'jo
   const [onboardOpen, setOnboardOpen] = useState(false);
   const [selectedCompanyId, setSelectedCompanyId] = useState<string | null>(null);
   const [credsCompanyId, setCredsCompanyId] = useState<string | null>(null);
+  const [revealedKeys, setRevealedKeys] = useState<Record<string, boolean>>({});
+  const [activeEmpId, setActiveEmpId] = useState<string | null>(null);
+  const [empView, setEmpView] = useState<'table' | 'cards' | 'board'>('table');
+  const [empSort, setEmpSort] = useState<'default' | 'jobs' | 'members' | 'name'>('default');
+  const [candView, setCandView] = useState<'table' | 'cards'>('table');
+  const [candStatusFilter, setCandStatusFilter] = useState<'all' | 'active' | 'suspended'>('all');
+  const [candPage, setCandPage] = useState(1);
+  const [candPageSize, setCandPageSize] = useState(10);
+  const [payModalComp, setPayModalComp] = useState<any | null>(null);
+  const [payForm, setPayForm] = useState({
+    payment_reference: '',
+    amount_inr: 59999,
+    plan_name: 'Growth Company License',
+    tier: 'company_growth',
+    validity_days: 365,
+  });
+  const confirmPaymentMut = useMutation({
+    mutationFn: () => api.post(`/admin/employers/${payModalComp.id}/confirm-payment-and-issue-license`, payForm),
+    onSuccess: (r: any) => {
+      toast(r.message || 'Payment confirmed & license issued!', 'success');
+      if (payModalComp?.id) setRevealedKeys((prev) => ({ ...prev, [payModalComp.id]: true }));
+      setPayModalComp(null);
+      setPayForm({ payment_reference: '', amount_inr: 59999, plan_name: 'Growth Company License', tier: 'company_growth', validity_days: 365 });
+      qc.invalidateQueries({ queryKey: ['adm-emps'] });
+      qc.invalidateQueries({ queryKey: ['adm-licenses'] });
+    },
+    onError: (e: any) => toast(e.message || 'Could not confirm payment', 'error'),
+  });
+  const regenLicenseMut = useMutation({
+    mutationFn: (companyId: string) => api.post(`/admin/employers/${companyId}/license/regenerate`, {}),
+    onSuccess: (r: any, companyId: string) => {
+      toast(r.message || 'License key regenerated!', 'success');
+      setRevealedKeys((prev) => ({ ...prev, [companyId]: true }));
+      qc.invalidateQueries({ queryKey: ['adm-emps'] });
+    },
+    onError: (e: any) => toast(e.message || 'Failed to regenerate license key', 'error'),
+  });
   const [showMasterPw, setShowMasterPw] = useState(false);
   const [copiedMasterPw, setCopiedMasterPw] = useState(false);
   const [masterGate, setMasterGate] = useState<{ label: string; run: () => void } | null>(null);
@@ -305,142 +342,460 @@ export const AdminEntitiesPage: React.FC<{ tab: 'candidates' | 'employers' | 'jo
             </div>
           </div>
 
-          {/* Zero-Scroll Single-Line Fixed-Width Company Table */}
+          {/* Live KPI Telemetry Strip */}
+          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2.5">
+            {[
+              { id: '', label: 'Total Tenants', val: allRows.length, color: '#2563EB', sub: 'All employers' },
+              { id: 'verified', label: 'Verified', val: allRows.filter((x) => x.verification_status === 'verified').length, color: '#059669', sub: 'Live publishing' },
+              { id: 'submitted', label: 'Submitted / Review', val: allRows.filter((x) => x.verification_status === 'submitted' || x.verification_status === 'pending').length, color: '#4F46E5', sub: 'Needs review' },
+              { id: '__lic_pending__', label: 'License Pending', val: allRows.filter((x) => x.license_pending).length, color: '#D97706', sub: '1st login locked' },
+              { id: 'suspended', label: 'Suspended', val: allRows.filter((x) => x.is_suspended).length, color: '#E11D48', sub: 'Restricted' },
+            ].map((k) => {
+              const active = empStatusFilter === k.id;
+              return (
+                <button
+                  key={k.label}
+                  type="button"
+                  onClick={() => setEmpStatusFilter(k.id === '__lic_pending__' ? '' : k.id)}
+                  className={`rounded-2xl border p-3.5 text-left transition-all hover:-translate-y-0.5 hover:shadow-md ${active ? 'ring-2 ring-indigo-300' : ''}`}
+                  style={{
+                    backgroundColor: 'var(--hs-surface-solid)',
+                    borderColor: 'var(--hs-border)',
+                    borderLeft: `4px solid ${k.color}`,
+                  }}
+                >
+                  <div className="text-[10px] font-extrabold uppercase tracking-wider" style={{ color: 'var(--hs-muted)' }}>{k.label}</div>
+                  <div className="text-2xl font-extrabold font-mono-num mt-0.5" style={{ color: k.color }}>{k.val}</div>
+                  <div className="text-[10px]" style={{ color: 'var(--hs-muted)' }}>{k.sub}</div>
+                </button>
+              );
+            })}
+          </div>
+
+          {/* Power Control Bar: Sort, Export CSV, 3-Way View Switcher */}
           <div
-            className="rounded-xl border overflow-hidden"
+            className="rounded-xl border px-3 py-2 flex flex-wrap items-center justify-between gap-2"
             style={{ backgroundColor: 'var(--hs-surface-solid)', borderColor: 'var(--hs-border)' }}
           >
-            <table className="w-full table-fixed text-xs border-collapse">
-              <thead>
-                <tr
-                  className="border-b text-[10px] font-bold uppercase tracking-wider whitespace-nowrap"
-                  style={{ backgroundColor: 'var(--hs-surface-alt)', borderColor: 'var(--hs-border)', color: 'var(--hs-muted)' }}
+            <div className="flex items-center gap-1.5 p-1 rounded-lg bg-slate-100 border border-slate-200">
+              {([
+                { id: 'table', label: 'Table' },
+                { id: 'cards', label: 'Cards' },
+                { id: 'board', label: 'Board' },
+              ] as const).map((v) => (
+                <button
+                  key={v.id}
+                  type="button"
+                  onClick={() => setEmpView(v.id)}
+                  className={`px-3 py-1 rounded-md text-[11px] font-extrabold transition ${
+                    empView === v.id ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-500 hover:text-slate-800'
+                  }`}
                 >
-                  <th className="py-2.5 px-2 text-left w-[8%]">Code</th>
-                  <th className="py-2.5 px-2 text-left w-[20%]">Company</th>
-                  <th className="py-2.5 px-2 text-left w-[19%]">Owner Email</th>
-                  <th className="py-2.5 px-2 text-left w-[9%]">City</th>
-                  <th className="py-2.5 px-2 text-center w-[8%]">License</th>
-                  <th className="py-2.5 px-2 text-center w-[7%]">J / T</th>
-                  <th className="py-2.5 px-2 text-center w-[10%]">Status</th>
-                  <th className="py-2.5 px-2 text-right w-[19%]">Actions</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y" style={{ borderColor: 'var(--hs-border)' }}>
-                {rows.length === 0 ? (
-                  <tr>
-                    <td colSpan={8} className="py-8 text-center text-xs" style={{ color: 'var(--hs-muted)' }}>
-                      No companies match the current filter.
-                    </td>
-                  </tr>
-                ) : rows.map((r: any) => (
-                  <tr key={r.id} className="hover:bg-black/[0.02] transition align-middle">
-                    <td className="py-2 px-2 text-left">
-                      <span className="font-mono-num text-[10px] font-extrabold px-1.5 py-0.5 rounded bg-sky-500/10 text-sky-700 inline-block truncate max-w-full">
-                        {r.company_code || '—'}
-                      </span>
-                    </td>
-                    <td className="py-2 px-2 text-left">
-                      <button
-                        type="button"
-                        onClick={() => setSelectedCompanyId(r.id)}
-                        className="flex items-center gap-1.5 text-left group w-full min-w-0"
-                        title={`${r.name}${r.industry ? ` · ${r.industry}` : ''}${r.gst_number ? ` · GST: ${r.gst_number}` : ''}`}
-                      >
-                        <CompanyLogo name={r.name} logoUrl={r.logo_url} color={r.brand_color} size={22} />
-                        <span className="font-bold text-[12px] group-hover:underline truncate flex-1">{r.name}</span>
-                        {r.is_suspended && <span className="text-[8.5px] font-bold px-1 rounded bg-rose-500/10 text-rose-600 shrink-0">S</span>}
-                      </button>
-                    </td>
-                    <td className="py-2 px-2 text-left font-mono-num text-[11px] truncate" style={{ color: 'var(--hs-muted)' }} title={r.owner_email || r.owner_name || ''}>
-                      {r.owner_email || r.owner_name || '—'}
-                    </td>
-                    <td className="py-2 px-2 text-left text-[11px] font-semibold truncate" style={{ color: 'var(--hs-ink)' }} title={`${r.city || ''}${r.industry ? ` · ${r.industry}` : ''}`}>
-                      {r.city || '—'}
-                    </td>
-                    <td className="py-2 px-2 text-center truncate">
-                      {r.active_license_tier ? (
-                        <span className="text-[9.5px] font-bold px-1.5 py-0.5 rounded bg-indigo-500/10 text-indigo-600 inline-block truncate max-w-full">
-                          {r.active_license_tier.replace('company_', '').slice(0, 6).toUpperCase()}
-                        </span>
-                      ) : (
-                        <span className="text-[10px] opacity-50">—</span>
-                      )}
-                    </td>
-                    <td className="py-2 px-2 text-center font-mono-num text-[11px] whitespace-nowrap">
-                      <strong>{r.jobs_count}</strong>/{r.members_count ?? 0}
-                    </td>
-                    <td className="py-2 px-2 text-center whitespace-nowrap">
-                      <Badge tone={statusTone(r.verification_status)} dot>{formatLabel(r.verification_status).slice(0, 8)}</Badge>
-                    </td>
-                    <td className="py-2 px-2 text-right whitespace-nowrap">
-                      <div className="inline-flex items-center justify-end gap-1 flex-nowrap">
-                        <button
-                          type="button"
-                          onClick={() => setSelectedCompanyId(r.id)}
-                          className="p-1 rounded-md border hover:bg-black/5"
-                          style={{ borderColor: 'var(--hs-border)' }}
-                          title="View Details & Credentials"
-                        >
-                          <Eye className="w-3 h-3" />
-                        </button>
-                        <button
-                          type="button"
-                          disabled={!isMaster}
-                          onClick={() => requireMasterConfirm(`Manage Login Credentials for ${r.name} (${r.company_code || ''})`, () => setCredsCompanyId(r.id))}
-                          className="p-1 rounded-md border hover:bg-amber-500/10 disabled:opacity-35"
-                          style={{ borderColor: 'var(--hs-border)', color: 'var(--hs-saffron)' }}
-                          title={isMaster ? 'Login Credentials' : 'MASTER only'}
-                        >
-                          <KeyRound className="w-3 h-3" />
-                        </button>
-                        <button
-                          type="button"
-                          disabled={!isMaster}
-                          onClick={() => requireMasterConfirm(`Verify ${r.name} (${r.company_code || ''})`, () => verifyMut.mutate({ id: r.id, decision: 'verified' }))}
-                          className="p-1 rounded-md text-white disabled:opacity-35 hover:opacity-90"
-                          style={{ backgroundColor: 'var(--hs-jade)' }}
-                          title={isMaster ? 'Verify' : 'MASTER only'}
-                        >
-                          <Check className="w-3 h-3" />
-                        </button>
-                        <button
-                          type="button"
-                          disabled={!isMaster}
-                          onClick={() => requireMasterConfirm(`Reject ${r.name} (${r.company_code || ''})`, () => verifyMut.mutate({ id: r.id, decision: 'rejected' }))}
-                          className="p-1 rounded-md text-white disabled:opacity-35 hover:opacity-90"
-                          style={{ backgroundColor: 'var(--hs-rose)' }}
-                          title={isMaster ? 'Reject' : 'MASTER only'}
-                        >
-                          <X className="w-3 h-3" />
-                        </button>
-                        <button
-                          type="button"
-                          disabled={!isMaster}
-                          onClick={() => requireMasterConfirm(`Revoke Verification & Licenses for ${r.name} (${r.company_code || ''})`, () => revokeCompanyMut.mutate(r.id))}
-                          className="p-1 rounded-md border hover:bg-amber-500/10 disabled:opacity-35"
-                          style={{ borderColor: 'var(--hs-border)', color: '#d97706' }}
-                          title={isMaster ? 'Revoke' : 'MASTER only'}
-                        >
-                          <ShieldOff className="w-3 h-3" />
-                        </button>
-                        <button
-                          type="button"
-                          disabled={!isMaster}
-                          onClick={() => requireMasterConfirm(`DELETE ${r.name} (${r.company_code || ''}) — revokes all licenses & sessions`, () => deleteCompanyMut.mutate(r.id))}
-                          className="p-1 rounded-md border hover:bg-rose-500/10 disabled:opacity-35 text-rose-600"
-                          style={{ borderColor: 'var(--hs-border)' }}
-                          title={isMaster ? 'Delete' : 'MASTER only'}
-                        >
-                          <Trash2 className="w-3 h-3" />
-                        </button>
-                      </div>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
+                  {v.label}
+                </button>
+              ))}
+            </div>
+
+            <div className="flex items-center gap-2 flex-wrap">
+              <select
+                value={empSort}
+                onChange={(e) => setEmpSort(e.target.value as any)}
+                className="px-2.5 py-1.5 rounded-lg border text-[11px] font-bold outline-none"
+                style={{ backgroundColor: 'var(--hs-surface-alt)', borderColor: 'var(--hs-border)', color: 'var(--hs-ink)' }}
+              >
+                <option value="default">Sort: Default</option>
+                <option value="jobs">Sort: Most Jobs</option>
+                <option value="members">Sort: Most Members</option>
+                <option value="name">Sort: Name (A–Z)</option>
+              </select>
+              <button
+                type="button"
+                onClick={() => {
+                  const header = ['Code', 'Company', 'Owner Email', 'City', 'Status', 'Jobs', 'Members', 'Plan', 'ATS URL', 'HRMS URL'];
+                  const csv = [
+                    header.join(','),
+                    ...rows.map((x: any) => [
+                      x.company_code || '',
+                      `"${String(x.name || '').replace(/"/g, '""')}"`,
+                      x.owner_email || '',
+                      x.city || '',
+                      x.verification_status || '',
+                      x.jobs_count || 0,
+                      x.members_count || 0,
+                      x.active_license_tier || '',
+                      x.ats_url || '',
+                      x.hrms_url || '',
+                    ].join(',')),
+                  ].join('\n');
+                  const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+                  const url = URL.createObjectURL(blob);
+                  const a = document.createElement('a');
+                  a.href = url;
+                  a.download = 'hiresphere-employers.csv';
+                  a.click();
+                  URL.revokeObjectURL(url);
+                  toast('Exported employers CSV!', 'success');
+                }}
+                className="px-3 py-1.5 rounded-lg border bg-white hover:bg-slate-50 text-[11px] font-extrabold text-slate-700"
+                style={{ borderColor: 'var(--hs-border)' }}
+              >
+                Export CSV
+              </button>
+              <Button size="sm" variant="outline" onClick={() => navigate('/licenses')}>
+                <KeyRound className="w-3.5 h-3.5" /> Licenses Hub
+              </Button>
+            </div>
           </div>
+
+          {/* Multi-View Content: Cards / Accordion Ledger / Kanban Verification Board */}
+          {(() => {
+            const sortedRows = [...rows].sort((a: any, b: any) => {
+              if (empSort === 'jobs') return (b.jobs_count || 0) - (a.jobs_count || 0);
+              if (empSort === 'members') return (b.members_count || 0) - (a.members_count || 0);
+              if (empSort === 'name') return String(a.name || '').localeCompare(String(b.name || ''));
+              return 0;
+            });
+
+            if (sortedRows.length === 0) {
+              return (
+                <div className="rounded-2xl border border-dashed p-12 text-center text-xs" style={{ backgroundColor: 'var(--hs-surface-solid)', borderColor: 'var(--hs-border)', color: 'var(--hs-muted)' }}>
+                  No companies match the current filter.
+                </div>
+              );
+            }
+
+            if (empView === 'board') {
+              const cols = [
+                { key: 'pending', label: 'Pending', color: '#D97706' },
+                { key: 'submitted', label: 'Submitted', color: '#4F46E5' },
+                { key: 'verified', label: 'Verified', color: '#059669' },
+                { key: 'rejected', label: 'Rejected', color: '#E11D48' },
+              ];
+              return (
+                <div className="grid md:grid-cols-2 xl:grid-cols-4 gap-3.5">
+                  {cols.map((col) => {
+                    const colItems = sortedRows.filter((x: any) => x.verification_status === col.key);
+                    return (
+                      <div key={col.key} className="rounded-2xl bg-slate-100/80 border border-slate-200 flex flex-col max-h-[680px]">
+                        <div className="px-3.5 py-2.5 bg-white border-b border-slate-200 rounded-t-2xl flex items-center justify-between">
+                          <span className="inline-flex items-center gap-2 text-xs font-extrabold text-slate-900">
+                            <span className="w-2.5 h-2.5 rounded-full" style={{ backgroundColor: col.color }} />
+                            {col.label}
+                          </span>
+                          <span className="font-mono-num text-[10.5px] font-bold px-2 py-0.5 rounded-full bg-slate-100 text-slate-600">{colItems.length}</span>
+                        </div>
+                        <div className="p-2.5 space-y-2.5 overflow-y-auto flex-1">
+                          {colItems.length === 0 ? (
+                            <div className="text-[11px] text-slate-400 text-center py-6">Empty</div>
+                          ) : colItems.map((r: any) => (
+                            <div key={r.id} className="bg-white rounded-xl border border-slate-200 p-3 shadow-sm hover:shadow-md transition space-y-2">
+                              <div className="flex items-center gap-2.5">
+                                <CompanyLogo name={r.name} logoUrl={r.logo_url} color={r.brand_color} size={32} />
+                                <div className="min-w-0">
+                                  <div className="text-xs font-extrabold text-slate-900 truncate">{r.name}</div>
+                                  <div className="text-[10px] font-mono-num text-sky-700 font-bold">{r.company_code}</div>
+                                </div>
+                              </div>
+                              <div className="text-[10.5px] text-slate-500 truncate">{r.owner_email || r.city || '—'}</div>
+                              <div className="flex items-center justify-between text-[10px] font-bold text-slate-600">
+                                <span>{r.jobs_count}J · {r.members_count ?? 0}M</span>
+                                <span className={r.license_activated ? 'text-emerald-700' : 'text-amber-700'}>
+                                  {r.license_activated ? 'Lic Active' : 'Lic Pending'}
+                                </span>
+                              </div>
+                              <div className="flex items-center gap-1 pt-1.5 border-t border-slate-100">
+                                {Boolean(r.active_license_key_masked) && r.payment_status !== 'awaiting_payment' ? (
+                                  <>
+                                    {r.ats_url && <a href={r.ats_url} target="_blank" rel="noreferrer" className="text-[10px] font-extrabold px-1.5 py-0.5 rounded bg-indigo-50 text-indigo-700">ATS ↗</a>}
+                                    {r.hrms_url && <a href={r.hrms_url} target="_blank" rel="noreferrer" className="text-[10px] font-extrabold px-1.5 py-0.5 rounded bg-teal-50 text-teal-700">HRMS ↗</a>}
+                                  </>
+                                ) : (
+                                  <>
+                                    <span title="Locked — confirm payment & issue license key" className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-slate-100 text-slate-400 border border-slate-200 cursor-not-allowed">ATS</span>
+                                    <span title="Locked — confirm payment & issue license key" className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-slate-100 text-slate-400 border border-slate-200 cursor-not-allowed">HRMS</span>
+                                  </>
+                                )}
+                                <button type="button" onClick={() => setSelectedCompanyId(r.id)} className="ml-auto text-[10px] font-bold text-slate-600 hover:text-slate-900">Inspect</button>
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              );
+            }
+
+            if (empView === 'cards') {
+              return (
+                <div className="grid xl:grid-cols-2 gap-4">
+                  {sortedRows.map((r: any) => {
+                    const statusColor = r.verification_status === 'verified' ? '#059669' : r.verification_status === 'rejected' ? '#E11D48' : r.verification_status === 'submitted' ? '#4F46E5' : '#D97706';
+                    return (
+                      <div
+                        key={r.id}
+                        className="rounded-2xl border shadow-sm hover:shadow-xl hover:-translate-y-0.5 transition-all overflow-hidden flex flex-col justify-between"
+                        style={{ backgroundColor: 'var(--hs-surface-solid)', borderColor: 'var(--hs-border)', borderTop: `4px solid ${statusColor}` }}
+                      >
+                        <div className="p-4 sm:p-5 space-y-3.5">
+                          <div className="flex items-start justify-between gap-3">
+                            <button type="button" onClick={() => setSelectedCompanyId(r.id)} className="flex items-center gap-3 text-left group min-w-0">
+                              <CompanyLogo name={r.name} logoUrl={r.logo_url} color={r.brand_color} size={44} />
+                              <div className="min-w-0">
+                                <div className="flex items-center gap-2 flex-wrap">
+                                  <span className="font-extrabold text-base group-hover:underline truncate" style={{ color: 'var(--hs-ink)' }}>{r.name}</span>
+                                  <span className="font-mono-num text-[10px] font-extrabold px-1.5 py-0.5 rounded bg-sky-500/10 text-sky-700">{r.company_code || '—'}</span>
+                                </div>
+                                <div className="text-[11px] truncate mt-0.5" style={{ color: 'var(--hs-muted)' }}>
+                                  {r.owner_email || '—'} · {r.city || 'India'}{r.industry ? ` · ${r.industry}` : ''}
+                                </div>
+                              </div>
+                            </button>
+                            <Badge tone={statusTone(r.verification_status)} dot>{formatLabel(r.verification_status)}</Badge>
+                          </div>
+
+                          <div className="grid grid-cols-2 gap-2 text-[11px]">
+                            <div className="rounded-xl border p-2.5 flex items-center justify-between gap-1" style={{ backgroundColor: 'var(--hs-surface-alt)', borderColor: 'var(--hs-border)' }}>
+                              <span className="font-bold text-slate-500">Portals</span>
+                              <div className="flex items-center gap-1">
+                                {Boolean(r.active_license_key_masked) && r.payment_status !== 'awaiting_payment' ? (
+                                  <>
+                                    {r.ats_url && <a href={r.ats_url} target="_blank" rel="noreferrer" className="text-[10px] font-extrabold px-2 py-0.5 rounded bg-indigo-50 text-indigo-700 border border-indigo-200">ATS ↗</a>}
+                                    {r.hrms_url && <a href={r.hrms_url} target="_blank" rel="noreferrer" className="text-[10px] font-extrabold px-2 py-0.5 rounded bg-teal-50 text-teal-700 border border-teal-200">HRMS ↗</a>}
+                                  </>
+                                ) : (
+                                  <>
+                                    <span title="Locked — confirm payment & issue license key" className="text-[10px] font-bold px-2 py-0.5 rounded bg-slate-100 text-slate-400 border border-slate-200 cursor-not-allowed">ATS</span>
+                                    <span title="Locked — confirm payment & issue license key" className="text-[10px] font-bold px-2 py-0.5 rounded bg-slate-100 text-slate-400 border border-slate-200 cursor-not-allowed">HRMS</span>
+                                  </>
+                                )}
+                              </div>
+                            </div>
+                            <div className="rounded-xl border p-2.5 flex items-center justify-between gap-1" style={{ backgroundColor: 'var(--hs-surface-alt)', borderColor: 'var(--hs-border)' }}>
+                              <span className="font-bold text-slate-500">Stats</span>
+                              <span className="font-mono-num font-extrabold">{r.jobs_count}J · {r.members_count ?? 0}M</span>
+                            </div>
+                          </div>
+
+                          <div className="rounded-xl border border-indigo-200/80 bg-indigo-50/40 p-3 space-y-2">
+                            <div className="flex items-center justify-between gap-2 text-[10.5px]">
+                              <span className="font-extrabold uppercase tracking-wider text-indigo-900 inline-flex items-center gap-1.5">
+                                <KeyRound className="w-3.5 h-3.5 text-indigo-600" />
+                                {r.active_license_tier ? r.active_license_tier.replace('company_', '').toUpperCase() : 'NO'} License
+                              </span>
+                              <span className={`font-bold ${r.license_activated ? 'text-emerald-700' : 'text-amber-700'}`}>
+                                {r.license_activated ? 'Activated' : r.license_pending ? 'Pending 1st Login' : 'Ready'}
+                              </span>
+                            </div>
+                            {r.active_license_key_masked && (
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                <span className="font-mono-num text-[11px] font-extrabold px-2 py-1 rounded-lg bg-white border border-indigo-200 flex-1 min-w-[140px] truncate">
+                                  {revealedKeys[r.id] ? r.active_license_key_full : r.active_license_key_masked}
+                                </span>
+                                <button type="button" onClick={() => setRevealedKeys((prev) => ({ ...prev, [r.id]: !prev[r.id] }))} className="px-2 py-1 rounded-lg bg-white border border-sky-200 text-sky-700 text-[10.5px] font-extrabold">
+                                  {revealedKeys[r.id] ? 'Hide' : 'View'}
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => { navigator.clipboard?.writeText(r.active_license_key_full || ''); toast('License key copied!', 'success'); }}
+                                  className="px-2 py-1 rounded-lg bg-white border border-slate-200 text-slate-700 text-[10.5px] font-bold"
+                                >
+                                  Copy
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={!isMaster || regenLicenseMut.isPending}
+                                  onClick={() => requireMasterConfirm(`Regenerate License Key for ${r.name}?`, () => regenLicenseMut.mutate(r.id))}
+                                  className="px-2 py-1 rounded-lg bg-amber-600 text-white text-[10.5px] font-extrabold disabled:opacity-40"
+                                >
+                                  Regen
+                                </button>
+                              </div>
+                            )}
+                          </div>
+                        </div>
+
+                        <div className="px-4 py-2.5 border-t flex flex-wrap items-center justify-between gap-2" style={{ backgroundColor: 'var(--hs-surface-alt)', borderColor: 'var(--hs-border)' }}>
+                          <div className="flex items-center gap-1.5">
+                            <button type="button" onClick={() => setSelectedCompanyId(r.id)} className="px-2.5 py-1 rounded-lg border bg-white text-[11px] font-bold inline-flex items-center gap-1" style={{ borderColor: 'var(--hs-border)' }}><Eye className="w-3 h-3" /> Details</button>
+                            <button type="button" disabled={!isMaster} onClick={() => requireMasterConfirm(`Manage Login Credentials for ${r.name}`, () => setCredsCompanyId(r.id))} className="px-2.5 py-1 rounded-lg border bg-white text-[11px] font-bold inline-flex items-center gap-1 disabled:opacity-40" style={{ borderColor: 'var(--hs-border)', color: 'var(--hs-saffron)' }}><KeyRound className="w-3 h-3" /> Creds</button>
+                          </div>
+                          <div className="flex items-center gap-1">
+                            <button type="button" disabled={!isMaster} onClick={() => requireMasterConfirm(`Verify ${r.name}`, () => verifyMut.mutate({ id: r.id, decision: 'verified' }))} className="px-2.5 py-1 rounded-lg text-white text-[11px] font-bold disabled:opacity-40" style={{ backgroundColor: 'var(--hs-jade)' }}>Verify</button>
+                            <button type="button" disabled={!isMaster} onClick={() => requireMasterConfirm(`Reject ${r.name}`, () => verifyMut.mutate({ id: r.id, decision: 'rejected' }))} className="p-1.5 rounded-lg text-white disabled:opacity-40" style={{ backgroundColor: 'var(--hs-rose)' }} title="Reject"><X className="w-3 h-3" /></button>
+                            <button type="button" disabled={!isMaster} onClick={() => requireMasterConfirm(`Revoke ${r.name}`, () => revokeCompanyMut.mutate(r.id))} className="p-1.5 rounded-lg border bg-white disabled:opacity-40" style={{ borderColor: 'var(--hs-border)', color: '#d97706' }} title="Revoke"><ShieldOff className="w-3 h-3" /></button>
+                            <button type="button" disabled={!isMaster} onClick={() => requireMasterConfirm(`DELETE ${r.name}`, () => deleteCompanyMut.mutate(r.id))} className="p-1.5 rounded-lg border bg-white text-rose-600 disabled:opacity-40" style={{ borderColor: 'var(--hs-border)' }} title="Delete"><Trash2 className="w-3 h-3" /></button>
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              );
+            }
+
+            // Default: Clean Spreadsheet Data Table
+            return (
+              <div
+                className="rounded-2xl border shadow-sm overflow-hidden"
+                style={{ backgroundColor: 'var(--hs-surface-solid)', borderColor: 'var(--hs-border)' }}
+              >
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left border-collapse text-xs min-w-[1060px]">
+                    <thead>
+                      <tr
+                        className="border-b text-[10px] font-extrabold uppercase tracking-wider whitespace-nowrap"
+                        style={{ backgroundColor: 'var(--hs-surface-alt)', borderColor: 'var(--hs-border)', color: 'var(--hs-muted)' }}
+                      >
+                        <th className="py-3 px-3">Code</th>
+                        <th
+                          className="py-3 px-3 cursor-pointer hover:text-indigo-700"
+                          onClick={() => setEmpSort(empSort === 'name' ? 'default' : 'name')}
+                        >
+                          Company {empSort === 'name' ? '▲' : ''}
+                        </th>
+                        <th className="py-3 px-3">Owner &amp; City</th>
+                        <th className="py-3 px-3">Portals</th>
+                        <th className="py-3 px-3">Company &amp; Recruiter License</th>
+                        <th
+                          className="py-3 px-3 text-center cursor-pointer hover:text-indigo-700"
+                          onClick={() => setEmpSort(empSort === 'jobs' ? 'members' : 'jobs')}
+                        >
+                          J / M {empSort === 'jobs' ? '▼' : empSort === 'members' ? '▼' : ''}
+                        </th>
+                        <th className="py-3 px-3 text-center">Status</th>
+                        <th className="py-3 px-3 text-right">Actions</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y" style={{ borderColor: 'var(--hs-border)' }}>
+                      {sortedRows.map((r: any, idx: number) => (
+                        <tr
+                          key={r.id}
+                          className={`transition hover:bg-indigo-50/40 ${idx % 2 === 1 ? 'bg-slate-50/40' : ''}`}
+                        >
+                          <td className="py-2.5 px-3 whitespace-nowrap">
+                            <span className="font-mono-num text-[10px] font-extrabold px-1.5 py-0.5 rounded bg-sky-500/10 text-sky-700">
+                              {r.company_code || '—'}
+                            </span>
+                          </td>
+                          <td className="py-2.5 px-3">
+                            <button
+                              type="button"
+                              onClick={() => setSelectedCompanyId(r.id)}
+                              className="flex items-center gap-2 text-left group min-w-0"
+                            >
+                              <CompanyLogo name={r.name} logoUrl={r.logo_url} color={r.brand_color} size={28} />
+                              <div className="min-w-0">
+                                <div className="font-extrabold text-[12px] group-hover:underline truncate" style={{ color: 'var(--hs-ink)' }}>
+                                  {r.name}
+                                </div>
+                                <div className="text-[10px] text-slate-500 truncate">{r.industry || 'Enterprise'}</div>
+                              </div>
+                            </button>
+                          </td>
+                          <td className="py-2.5 px-3">
+                            <div className="text-[11px] font-medium text-slate-800 truncate max-w-[180px]">{r.owner_email || '—'}</div>
+                            <div className="text-[10px] text-slate-500">{r.city || 'India'}</div>
+                          </td>
+                          <td className="py-2.5 px-3 whitespace-nowrap">
+                            <div className="inline-flex items-center gap-1">
+                              {Boolean(r.active_license_key_masked) && r.payment_status !== 'awaiting_payment' ? (
+                                <>
+                                  {r.ats_url && (
+                                    <a href={r.ats_url} target="_blank" rel="noreferrer" className="text-[10px] font-extrabold px-2 py-1 rounded-md bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 transition">
+                                      ATS ↗
+                                    </a>
+                                  )}
+                                  {r.hrms_url && (
+                                    <a href={r.hrms_url} target="_blank" rel="noreferrer" className="text-[10px] font-extrabold px-2 py-1 rounded-md bg-teal-50 hover:bg-teal-100 text-teal-700 border border-teal-200 transition">
+                                      HRMS ↗
+                                    </a>
+                                  )}
+                                </>
+                              ) : (
+                                <>
+                                  <span title="Locked — confirm payment & issue license key to enable" className="text-[10px] font-bold px-2 py-1 rounded-md bg-slate-100 text-slate-400 border border-slate-200 cursor-not-allowed select-none">
+                                    ATS
+                                  </span>
+                                  <span title="Locked — confirm payment & issue license key to enable" className="text-[10px] font-bold px-2 py-1 rounded-md bg-slate-100 text-slate-400 border border-slate-200 cursor-not-allowed select-none">
+                                    HRMS
+                                  </span>
+                                </>
+                              )}
+                            </div>
+                          </td>
+                          <td className="py-2.5 px-3">
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              {r.active_license_tier && (
+                                <span className="text-[9px] font-extrabold px-1.5 py-0.5 rounded bg-indigo-600 text-white uppercase">
+                                  {r.active_license_tier.replace('company_', '').slice(0, 6)}
+                                </span>
+                              )}
+                              {r.active_license_key_masked ? (
+                                <>
+                                  <span className="font-mono-num text-[10.5px] font-bold px-2 py-0.5 rounded bg-slate-100 border border-slate-200 text-slate-800 select-all">
+                                    {revealedKeys[r.id] ? r.active_license_key_full : r.active_license_key_masked}
+                                  </span>
+                                  <button
+                                    type="button"
+                                    onClick={() => setRevealedKeys((prev) => ({ ...prev, [r.id]: !prev[r.id] }))}
+                                    className="text-[10px] font-extrabold text-sky-700 hover:underline"
+                                  >
+                                    {revealedKeys[r.id] ? 'Hide' : 'View'}
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => { navigator.clipboard?.writeText(r.active_license_key_full || ''); toast('License key copied!', 'success'); }}
+                                    className="text-[10px] font-bold text-slate-600 hover:underline"
+                                  >
+                                    Copy
+                                  </button>
+                                  <button
+                                    type="button"
+                                    disabled={!isMaster || regenLicenseMut.isPending}
+                                    onClick={() => requireMasterConfirm(`Regenerate License Key for ${r.name}?`, () => regenLicenseMut.mutate(r.id))}
+                                    className="text-[10px] font-extrabold text-amber-700 hover:underline disabled:opacity-40"
+                                  >
+                                    Regen
+                                  </button>
+                                </>
+                              ) : (
+                                <button
+                                  type="button"
+                                  disabled={!isMaster}
+                                  onClick={() => setPayModalComp(r)}
+                                  className="text-[10px] font-extrabold px-2 py-1 rounded-md bg-amber-600 hover:bg-amber-700 text-white disabled:opacity-40"
+                                >
+                                  Confirm Payment &amp; Issue Key
+                                </button>
+                              )}
+                            </div>
+                          </td>
+                          <td className="py-2.5 px-3 text-center font-mono-num text-[11px] whitespace-nowrap">
+                            <strong>{r.jobs_count}</strong> / {r.members_count ?? 0}
+                          </td>
+                          <td className="py-2.5 px-3 text-center whitespace-nowrap">
+                            <Badge tone={statusTone(r.verification_status)} dot>{formatLabel(r.verification_status)}</Badge>
+                          </td>
+                          <td className="py-2.5 px-3 text-right whitespace-nowrap">
+                            <div className="inline-flex items-center justify-end gap-1">
+                              <button type="button" onClick={() => setSelectedCompanyId(r.id)} className="p-1.5 rounded-md border bg-white hover:bg-slate-100" style={{ borderColor: 'var(--hs-border)' }} title="Details"><Eye className="w-3.5 h-3.5" /></button>
+                              <button type="button" disabled={!isMaster} onClick={() => requireMasterConfirm(`Manage Login Credentials for ${r.name}`, () => setCredsCompanyId(r.id))} className="p-1.5 rounded-md border bg-white hover:bg-amber-50 disabled:opacity-40" style={{ borderColor: 'var(--hs-border)', color: 'var(--hs-saffron)' }} title="Creds"><KeyRound className="w-3.5 h-3.5" /></button>
+                              <button type="button" disabled={!isMaster} onClick={() => requireMasterConfirm(`Verify ${r.name}`, () => verifyMut.mutate({ id: r.id, decision: 'verified' }))} className="p-1.5 rounded-md text-white disabled:opacity-40" style={{ backgroundColor: 'var(--hs-jade)' }} title="Verify"><Check className="w-3.5 h-3.5" /></button>
+                              <button type="button" disabled={!isMaster} onClick={() => requireMasterConfirm(`Reject ${r.name}`, () => verifyMut.mutate({ id: r.id, decision: 'rejected' }))} className="p-1.5 rounded-md text-white disabled:opacity-40" style={{ backgroundColor: 'var(--hs-rose)' }} title="Reject"><X className="w-3.5 h-3.5" /></button>
+                              <button type="button" disabled={!isMaster} onClick={() => requireMasterConfirm(`Revoke ${r.name}`, () => revokeCompanyMut.mutate(r.id))} className="p-1.5 rounded-md border bg-white hover:bg-amber-50 disabled:opacity-40" style={{ borderColor: 'var(--hs-border)', color: '#d97706' }} title="Revoke"><ShieldOff className="w-3.5 h-3.5" /></button>
+                              <button type="button" disabled={!isMaster} onClick={() => requireMasterConfirm(`DELETE ${r.name}`, () => deleteCompanyMut.mutate(r.id))} className="p-1.5 rounded-md border bg-white hover:bg-rose-50 text-rose-600 disabled:opacity-40" style={{ borderColor: 'var(--hs-border)' }} title="Delete"><Trash2 className="w-3.5 h-3.5" /></button>
+                            </div>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            );
+          })()}
         </div>
       )}
 
@@ -512,61 +867,330 @@ export const AdminEntitiesPage: React.FC<{ tab: 'candidates' | 'employers' | 'jo
         </Card>
       )}
 
-      {tab === 'candidates' && (
-        <Card className="p-4">
-          <div className="grid sm:grid-cols-2 lg:grid-cols-12 gap-3 items-end">
-            <div className="lg:col-span-5 relative">
-              <span className="block text-[11px] font-semibold mb-1.5" style={{ color: 'var(--hs-muted)' }}>Search Candidates</span>
-              <div className="relative">
-                <Search className="w-4 h-4 absolute left-3 top-2.5" style={{ color: 'var(--hs-muted)' }} />
-                <input
-                  value={searchQ}
-                  onChange={(e) => setSearchQ(e.target.value)}
-                  placeholder="Name, email, city, headline, skill..."
-                  className="w-full pl-9 pr-3 py-2 text-xs rounded-lg border outline-none"
-                  style={{ backgroundColor: 'var(--hs-surface-alt)', borderColor: 'var(--hs-border)', color: 'var(--hs-ink)' }}
-                />
+      {tab === 'candidates' && (() => {
+        const filteredCands = rows.filter((c: any) => {
+          if (candStatusFilter === 'active' && c.is_suspended) return false;
+          if (candStatusFilter === 'suspended' && !c.is_suspended) return false;
+          return true;
+        });
+        const totalPages = Math.max(1, Math.ceil(filteredCands.length / candPageSize));
+        const safePage = Math.min(candPage, totalPages);
+        const startIdx = (safePage - 1) * candPageSize;
+        const pageRows = filteredCands.slice(startIdx, startIdx + candPageSize);
+        const activeCount = allRows.filter((x: any) => !x.is_suspended).length;
+        const suspCount = allRows.filter((x: any) => x.is_suspended).length;
+        const avgPct = allRows.length
+          ? Math.round(allRows.reduce((acc: number, x: any) => acc + Number(x.completion_percentage || 0), 0) / allRows.length)
+          : 0;
+
+        return (
+          <div className="space-y-4">
+            {/* Live KPI Telemetry Strip */}
+            <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+              {[
+                { label: 'Total Candidates', val: allRows.length, color: '#2563EB', sub: 'Registered job seekers', filter: 'all' as const },
+                { label: 'Active Profiles', val: activeCount, color: '#059669', sub: 'Eligible to apply', filter: 'active' as const },
+                { label: 'Suspended', val: suspCount, color: '#E11D48', sub: 'Blocked accounts', filter: 'suspended' as const },
+                { label: 'Avg Completion', val: `${avgPct}%`, color: '#7C3AED', sub: 'Profile readiness', filter: 'all' as const },
+              ].map((k) => (
+                <button
+                  key={k.label}
+                  type="button"
+                  onClick={() => { setCandStatusFilter(k.filter); setCandPage(1); }}
+                  className="rounded-2xl border p-4 text-left transition-all hover:-translate-y-0.5 hover:shadow-md"
+                  style={{ backgroundColor: 'var(--hs-surface-solid)', borderColor: 'var(--hs-border)', borderLeft: `4px solid ${k.color}` }}
+                >
+                  <div className="text-[10px] font-extrabold uppercase tracking-wider" style={{ color: 'var(--hs-muted)' }}>{k.label}</div>
+                  <div className="text-2xl font-extrabold font-mono-num mt-1" style={{ color: k.color }}>{k.val}</div>
+                  <div className="text-[10.5px]" style={{ color: 'var(--hs-muted)' }}>{k.sub}</div>
+                </button>
+              ))}
+            </div>
+
+            {/* Control Bar */}
+            <Card className="p-4 space-y-3">
+              <div className="grid sm:grid-cols-2 lg:grid-cols-12 gap-3 items-end">
+                <div className="lg:col-span-5 relative">
+                  <span className="block text-[11px] font-semibold mb-1.5" style={{ color: 'var(--hs-muted)' }}>Search Candidates</span>
+                  <div className="relative">
+                    <Search className="w-4 h-4 absolute left-3 top-2.5" style={{ color: 'var(--hs-muted)' }} />
+                    <input
+                      value={searchQ}
+                      onChange={(e) => { setSearchQ(e.target.value); setCandPage(1); }}
+                      placeholder="Name, email, city, headline, skill..."
+                      className="w-full pl-9 pr-3 py-2 text-xs rounded-lg border outline-none"
+                      style={{ backgroundColor: 'var(--hs-surface-alt)', borderColor: 'var(--hs-border)', color: 'var(--hs-ink)' }}
+                    />
+                  </div>
+                </div>
+                <div className="lg:col-span-3">
+                  <Select
+                    label="Experience"
+                    value={expFilter}
+                    onChange={(e) => { setExpFilter(e.target.value); setCandPage(1); }}
+                    options={[
+                      { value: '', label: 'All Experience Levels' },
+                      { value: '0-1', label: 'Fresher (0–1 yrs)' },
+                      { value: '1-3', label: 'Junior (1–3 yrs)' },
+                      { value: '3-5', label: 'Mid-Level (3–5 yrs)' },
+                      { value: '5-8', label: 'Senior (5–8 yrs)' },
+                      { value: '8+', label: 'Lead / Staff (8+ yrs)' },
+                    ]}
+                  />
+                </div>
+                <div className="lg:col-span-4">
+                  <Select
+                    label="Tech Stack / Skill"
+                    value={techFilter}
+                    onChange={(e) => { setTechFilter(e.target.value); setCandPage(1); }}
+                    options={[
+                      { value: '', label: `All Tech Stacks (${techOptions.length})` },
+                      ...techOptions.map((sk) => ({ value: sk, label: sk })),
+                    ]}
+                  />
+                </div>
               </div>
-            </div>
-            <div className="lg:col-span-3">
-              <Select
-                label="Experience"
-                value={expFilter}
-                onChange={(e) => setExpFilter(e.target.value)}
-                options={[
-                  { value: '', label: 'All Experience Levels' },
-                  { value: '0-1', label: 'Fresher (0–1 yrs)' },
-                  { value: '1-3', label: 'Junior (1–3 yrs)' },
-                  { value: '3-5', label: 'Mid-Level (3–5 yrs)' },
-                  { value: '5-8', label: 'Senior (5–8 yrs)' },
-                  { value: '8+', label: 'Lead / Staff (8+ yrs)' },
-                ]}
-              />
-            </div>
-            <div className="lg:col-span-4">
-              <Select
-                label="Tech Stack / Skill"
-                value={techFilter}
-                onChange={(e) => setTechFilter(e.target.value)}
-                options={[
-                  { value: '', label: `All Tech Stacks (${techOptions.length})` },
-                  ...techOptions.map((sk) => ({ value: sk, label: sk })),
-                ]}
-              />
-            </div>
-          </div>
-          <div className="flex items-center justify-between gap-2 mt-3 pt-3 border-t text-xs" style={{ borderColor: 'var(--hs-border)' }}>
-            <span style={{ color: 'var(--hs-muted)' }}>
-              Showing <strong style={{ color: 'var(--hs-ink)' }}>{rows.length}</strong> of {allRows.length} candidates
-            </span>
-            {hasFilters && (
-              <button onClick={clearFilters} className="inline-flex items-center gap-1 font-semibold hover:underline" style={{ color: 'var(--hs-saffron)' }}>
-                <RotateCcw className="w-3.5 h-3.5" /> Clear Filters
-              </button>
+
+              <div className="flex flex-wrap items-center justify-between gap-2 pt-3 border-t text-xs" style={{ borderColor: 'var(--hs-border)' }}>
+                <div className="flex items-center gap-1.5 flex-wrap">
+                  {(['all', 'active', 'suspended'] as const).map((st) => (
+                    <button
+                      key={st}
+                      type="button"
+                      onClick={() => { setCandStatusFilter(st); setCandPage(1); }}
+                      className={`px-3 py-1 rounded-full text-[11px] font-bold capitalize border transition ${
+                        candStatusFilter === st
+                          ? 'bg-slate-900 text-white border-slate-900'
+                          : 'bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100'
+                      }`}
+                    >
+                      {st}
+                    </button>
+                  ))}
+                  {hasFilters && (
+                    <button onClick={clearFilters} className="inline-flex items-center gap-1 font-semibold hover:underline ml-2" style={{ color: 'var(--hs-saffron)' }}>
+                      <RotateCcw className="w-3.5 h-3.5" /> Clear Filters
+                    </button>
+                  )}
+                </div>
+
+                <div className="flex items-center gap-2 flex-wrap">
+                  <span style={{ color: 'var(--hs-muted)' }}>
+                    <strong style={{ color: 'var(--hs-ink)' }}>{filteredCands.length}</strong> candidates
+                  </span>
+                  <div className="flex items-center p-0.5 rounded-lg bg-slate-100 border border-slate-200">
+                    {(['table', 'cards'] as const).map((v) => (
+                      <button
+                        key={v}
+                        type="button"
+                        onClick={() => setCandView(v)}
+                        className={`px-2.5 py-1 rounded-md text-[11px] font-extrabold capitalize transition ${
+                          candView === v ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-500'
+                        }`}
+                      >
+                        {v}
+                      </button>
+                    ))}
+                  </div>
+                  <select
+                    value={candPageSize}
+                    onChange={(e) => { setCandPageSize(Number(e.target.value)); setCandPage(1); }}
+                    className="px-2 py-1 rounded-lg border text-[11px] font-bold bg-white"
+                    style={{ borderColor: 'var(--hs-border)' }}
+                  >
+                    {[10, 25, 50, 100].map((n) => <option key={n} value={n}>{n} / page</option>)}
+                  </select>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const header = ['Name', 'Email', 'City', 'Experience (yrs)', 'Completion %', 'Status', 'Skills'];
+                      const csv = [
+                        header.join(','),
+                        ...filteredCands.map((x: any) => [
+                          `"${String(x.full_name || '').replace(/"/g, '""')}"`,
+                          x.email || '',
+                          x.city || '',
+                          x.total_experience_years ?? 0,
+                          x.completion_percentage ?? 0,
+                          x.is_suspended ? 'Suspended' : 'Active',
+                          `"${(x.skills || []).join('; ')}"`,
+                        ].join(',')),
+                      ].join('\n');
+                      const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+                      const url = URL.createObjectURL(blob);
+                      const a = document.createElement('a');
+                      a.href = url;
+                      a.download = 'hiresphere-candidates.csv';
+                      a.click();
+                      URL.revokeObjectURL(url);
+                      toast('Exported candidates CSV!', 'success');
+                    }}
+                    className="px-3 py-1 rounded-lg border bg-white hover:bg-slate-50 text-[11px] font-extrabold text-slate-700"
+                    style={{ borderColor: 'var(--hs-border)' }}
+                  >
+                    Export CSV
+                  </button>
+                </div>
+              </div>
+            </Card>
+
+            {/* Content: Table or Cards */}
+            {pageRows.length === 0 ? (
+              <Card className="p-10 text-center text-xs" style={{ color: 'var(--hs-muted)' }}>
+                No candidates match the current filters.
+              </Card>
+            ) : candView === 'cards' ? (
+              <div className="grid sm:grid-cols-2 xl:grid-cols-3 gap-3.5">
+                {pageRows.map((r: any) => (
+                  <div
+                    key={r.id}
+                    className="rounded-2xl border p-4 shadow-sm hover:shadow-lg transition-all space-y-3"
+                    style={{
+                      backgroundColor: 'var(--hs-surface-solid)',
+                      borderColor: 'var(--hs-border)',
+                      borderTop: `3px solid ${r.is_suspended ? '#E11D48' : '#059669'}`,
+                    }}
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="flex items-center gap-2.5 min-w-0">
+                        <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-indigo-600 to-sky-500 text-white font-extrabold text-xs flex items-center justify-center shrink-0">
+                          {(r.full_name || 'C').split(/\s+/).slice(0, 2).map((p: string) => p[0]?.toUpperCase()).join('')}
+                        </div>
+                        <div className="min-w-0">
+                          <div className="font-extrabold text-sm truncate" style={{ color: 'var(--hs-ink)' }}>{r.full_name}</div>
+                          <div className="text-[11px] text-slate-500 truncate">{r.email}</div>
+                        </div>
+                      </div>
+                      <Badge tone={r.is_suspended ? 'rose' : 'jade'} dot>{r.is_suspended ? 'Suspended' : 'Active'}</Badge>
+                    </div>
+                    <div className="text-[11px] text-slate-600">
+                      {r.city || '—'} · <strong>{r.total_experience_years ?? 0} yrs</strong>{r.headline ? ` · ${r.headline}` : ''}
+                    </div>
+                    <div className="space-y-1">
+                      <div className="flex justify-between text-[10px] font-bold">
+                        <span className="text-slate-500">Profile Completion</span>
+                        <span className="font-mono-num text-slate-800">{r.completion_percentage ?? 0}%</span>
+                      </div>
+                      <div className="h-1.5 rounded-full bg-slate-100 overflow-hidden">
+                        <div className="h-full rounded-full" style={{ width: `${Math.min(100, r.completion_percentage || 0)}%`, backgroundColor: (r.completion_percentage || 0) >= 80 ? '#059669' : '#4F46E5' }} />
+                      </div>
+                    </div>
+                    <div className="flex flex-wrap gap-1">
+                      {(r.skills || []).slice(0, 4).map((sk: string) => (
+                        <button key={sk} type="button" onClick={() => { setTechFilter(sk); setCandPage(1); }}>
+                          <Badge tone={techFilter === sk ? 'saffron' : 'indigo'}>{sk}</Badge>
+                        </button>
+                      ))}
+                      {(r.skills || []).length > 4 && <Badge tone="neutral">+{r.skills.length - 4}</Badge>}
+                    </div>
+                    <div className="pt-2 border-t flex justify-end" style={{ borderColor: 'var(--hs-border)' }}>
+                      <Button size="sm" variant={r.is_suspended ? 'jade' : 'danger'} onClick={() => suspendMut.mutate({ user_id: r.user_id, suspended: !r.is_suspended })}>
+                        {r.is_suspended ? 'Reactivate' : 'Suspend'}
+                      </Button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            ) : (
+              <div className="rounded-2xl border shadow-sm overflow-hidden" style={{ backgroundColor: 'var(--hs-surface-solid)', borderColor: 'var(--hs-border)' }}>
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left border-collapse text-xs min-w-[900px]">
+                    <thead>
+                      <tr className="text-[10px] font-extrabold uppercase tracking-wider border-b" style={{ color: 'var(--hs-muted)', borderColor: 'var(--hs-border)', backgroundColor: 'var(--hs-surface-alt)' }}>
+                        <th className="py-3 px-4">Candidate</th>
+                        <th className="py-3 px-3">Tech Stack</th>
+                        <th className="py-3 px-3">City &amp; Exp</th>
+                        <th className="py-3 px-3">Completion</th>
+                        <th className="py-3 px-3 text-center">Status</th>
+                        <th className="py-3 px-4 text-right">Action</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y" style={{ borderColor: 'var(--hs-border)' }}>
+                      {pageRows.map((r: any, idx: number) => (
+                        <tr key={r.id} className={`hover:bg-indigo-50/40 transition ${idx % 2 === 1 ? 'bg-slate-50/40' : ''}`}>
+                          <td className="py-2.5 px-4">
+                            <div className="flex items-center gap-2.5">
+                              <div className="w-8 h-8 rounded-lg bg-gradient-to-br from-indigo-600 to-sky-500 text-white font-extrabold text-[10px] flex items-center justify-center shrink-0">
+                                {(r.full_name || 'C').split(/\s+/).slice(0, 2).map((p: string) => p[0]?.toUpperCase()).join('')}
+                              </div>
+                              <div className="min-w-0">
+                                <div className="font-extrabold text-[12px] truncate" style={{ color: 'var(--hs-ink)' }}>{r.full_name}</div>
+                                <div className="text-[10.5px] text-slate-500 truncate">{r.email}</div>
+                              </div>
+                            </div>
+                          </td>
+                          <td className="py-2.5 px-3">
+                            <div className="flex flex-wrap gap-1 max-w-[260px]">
+                              {(r.skills || []).slice(0, 4).map((sk: string) => (
+                                <button key={sk} type="button" onClick={() => { setTechFilter(sk); setCandPage(1); }}>
+                                  <Badge tone={techFilter === sk ? 'saffron' : 'indigo'}>{sk}</Badge>
+                                </button>
+                              ))}
+                              {(r.skills || []).length > 4 && <Badge tone="neutral">+{r.skills.length - 4}</Badge>}
+                              {(r.skills || []).length === 0 && <span className="text-slate-400">—</span>}
+                            </div>
+                          </td>
+                          <td className="py-2.5 px-3 whitespace-nowrap">
+                            {r.city || '—'} · <strong>{r.total_experience_years ?? 0} yrs</strong>
+                          </td>
+                          <td className="py-2.5 px-3 min-w-[130px]">
+                            <div className="flex items-center gap-2">
+                              <div className="flex-1 h-1.5 rounded-full bg-slate-100 overflow-hidden">
+                                <div className="h-full rounded-full" style={{ width: `${Math.min(100, r.completion_percentage || 0)}%`, backgroundColor: (r.completion_percentage || 0) >= 80 ? '#059669' : '#4F46E5' }} />
+                              </div>
+                              <span className="font-mono-num text-[11px] font-bold w-8 text-right">{r.completion_percentage ?? 0}%</span>
+                            </div>
+                          </td>
+                          <td className="py-2.5 px-3 text-center whitespace-nowrap">
+                            <Badge tone={r.is_suspended ? 'rose' : 'jade'} dot>{r.is_suspended ? 'Suspended' : 'Active'}</Badge>
+                          </td>
+                          <td className="py-2.5 px-4 text-right whitespace-nowrap">
+                            <Button size="sm" variant={r.is_suspended ? 'jade' : 'danger'} onClick={() => suspendMut.mutate({ user_id: r.user_id, suspended: !r.is_suspended })}>
+                              {r.is_suspended ? 'Reactivate' : 'Suspend'}
+                            </Button>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            )}
+
+            {/* Pagination Footer */}
+            {filteredCands.length > candPageSize && (
+              <div className="flex flex-wrap items-center justify-between gap-2 text-xs px-1">
+                <span style={{ color: 'var(--hs-muted)' }}>
+                  Showing <strong>{startIdx + 1}</strong>–<strong>{Math.min(startIdx + candPageSize, filteredCands.length)}</strong> of <strong>{filteredCands.length}</strong>
+                </span>
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    disabled={safePage <= 1}
+                    onClick={() => setCandPage((p) => Math.max(1, p - 1))}
+                    className="px-3 py-1.5 rounded-lg border bg-white font-bold disabled:opacity-40"
+                    style={{ borderColor: 'var(--hs-border)' }}
+                  >
+                    ← Prev
+                  </button>
+                  <span className="px-2.5 py-1.5 font-mono-num font-bold">
+                    Page {safePage} / {totalPages}
+                  </span>
+                  <button
+                    type="button"
+                    disabled={safePage >= totalPages}
+                    onClick={() => setCandPage((p) => Math.min(totalPages, p + 1))}
+                    className="px-3 py-1.5 rounded-lg border bg-white font-bold disabled:opacity-40"
+                    style={{ borderColor: 'var(--hs-border)' }}
+                  >
+                    Next →
+                  </button>
+                </div>
+              </div>
             )}
           </div>
-        </Card>
-      )}
+        );
+      })()}
 
       {tab === 'jobs' && (() => {
         const totalJobs = rows.length;
@@ -908,49 +1532,7 @@ export const AdminEntitiesPage: React.FC<{ tab: 'candidates' | 'employers' | 'jo
         );
       })()}
 
-      {tab === 'candidates' && (
-      <Card className="overflow-x-auto p-0">
-        <table className="w-full text-sm">
-          <thead>
-            <tr className="text-left text-xs border-b" style={{ color: 'var(--hs-muted)', borderColor: 'var(--hs-border)' }}>
-              <th className="p-4">Name</th><th className="p-4">Tech Stack</th><th className="p-4">City / Exp</th><th className="p-4">Completion</th><th className="p-4">Status</th><th className="p-4">Action</th>
-            </tr>
-          </thead>
-          <tbody>
-            {rows.length === 0 ? (
-              <tr>
-                <td colSpan={6} className="p-8 text-center text-xs" style={{ color: 'var(--hs-muted)' }}>
-                  No records match the current filters.
-                </td>
-              </tr>
-            ) : rows.map((r: any) => (
-              <tr key={r.id} className="border-b last:border-0" style={{ borderColor: 'var(--hs-border)' }}>
-                <td className="p-4">
-                  <div className="font-bold">{r.full_name}</div>
-                  <div className="text-xs opacity-60">{r.email}</div>
-                  {r.headline && <div className="text-[11px] opacity-55 truncate max-w-[240px]">{r.headline}</div>}
-                </td>
-                <td className="p-4">
-                  <div className="flex flex-wrap gap-1 max-w-[240px]">
-                    {(r.skills || []).slice(0, 4).map((sk: string) => (
-                      <button key={sk} type="button" onClick={() => setTechFilter(sk)} className="text-left">
-                        <Badge tone={techFilter === sk ? 'saffron' : 'indigo'}>{sk}</Badge>
-                      </button>
-                    ))}
-                    {(r.skills || []).length > 4 && <Badge tone="neutral">+{r.skills.length - 4}</Badge>}
-                    {(r.skills || []).length === 0 && <span className="text-xs opacity-50">—</span>}
-                  </div>
-                </td>
-                <td className="p-4 text-xs">{r.city || '—'} · <strong>{r.total_experience_years} yrs</strong></td>
-                <td className="p-4 font-mono-num">{r.completion_percentage}%</td>
-                <td className="p-4"><Badge tone={r.is_suspended ? 'rose' : 'jade'}>{r.is_suspended ? 'Suspended' : 'Active'}</Badge></td>
-                <td className="p-4"><Button size="sm" variant={r.is_suspended ? 'jade' : 'danger'} onClick={() => suspendMut.mutate({ user_id: r.user_id, suspended: !r.is_suspended })}>{r.is_suspended ? 'Reactivate' : 'Suspend'}</Button></td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </Card>
-      )}
+
 
       <Modal open={onboardOpen} title="Onboard New Company (Master Admin)" onClose={() => setOnboardOpen(false)}>
         <div className="space-y-4">
@@ -978,7 +1560,38 @@ export const AdminEntitiesPage: React.FC<{ tab: 'candidates' | 'employers' | 'jo
             <Input label="HQ Branch Name" placeholder="Bengaluru HQ" value={ob.branch_name} onChange={(e) => setOb({ ...ob, branch_name: e.target.value })} />
             <Input label="Corporate Phone" placeholder="+91 80 ..." value={ob.phone} onChange={(e) => setOb({ ...ob, phone: e.target.value })} />
             <Input label="Website" placeholder="https://company.in" value={ob.website} onChange={(e) => setOb({ ...ob, website: e.target.value })} />
-            <Input label="Logo URL (optional)" placeholder="https://.../logo.png" value={ob.logo_url} onChange={(e) => setOb({ ...ob, logo_url: e.target.value })} />
+            <div className="space-y-1.5">
+              <span className="block text-xs font-semibold" style={{ color: 'var(--hs-muted)' }}>Company Logo (optional)</span>
+              <div className="flex items-center gap-2">
+                {ob.logo_url && (
+                  <img src={ob.logo_url} alt="Logo preview" className="w-10 h-10 rounded-lg object-cover border shrink-0 bg-white" style={{ borderColor: 'var(--hs-border)' }} />
+                )}
+                <label className="flex-1 cursor-pointer px-3 py-2 rounded-lg border border-dashed border-slate-300 hover:border-sky-500 text-xs font-bold text-slate-700 text-center transition">
+                  {ob.logo_url ? 'Change Logo' : 'Upload Logo'}
+                  <input
+                    type="file"
+                    accept="image/png,image/jpeg,image/webp,image/svg+xml"
+                    className="hidden"
+                    onChange={(e) => {
+                      const file = e.target.files?.[0];
+                      if (!file) return;
+                      if (file.size > 2 * 1024 * 1024) {
+                        toast('Logo image must be under 2 MB.', 'error');
+                        return;
+                      }
+                      const reader = new FileReader();
+                      reader.onload = () => setOb((prev) => ({ ...prev, logo_url: String(reader.result || '') }));
+                      reader.readAsDataURL(file);
+                    }}
+                  />
+                </label>
+                {ob.logo_url && (
+                  <button type="button" onClick={() => setOb({ ...ob, logo_url: '' })} className="px-2 py-2 rounded-lg bg-rose-50 text-rose-700 border border-rose-200 text-xs font-bold">
+                    Remove
+                  </button>
+                )}
+              </div>
+            </div>
             <label className="block">
               <span className="block text-xs font-semibold mb-1.5" style={{ color: 'var(--hs-muted)' }}>Brand Color</span>
               <input type="color" value={ob.brand_color} onChange={(e) => setOb({ ...ob, brand_color: e.target.value })} className="w-full h-10 rounded-lg border cursor-pointer" style={{ borderColor: 'var(--hs-border)' }} />
@@ -1030,6 +1643,66 @@ export const AdminEntitiesPage: React.FC<{ tab: 'candidates' | 'employers' | 'jo
           </Button>
         </div>
       </Modal>
+
+      {payModalComp && (
+        <Modal
+          open={Boolean(payModalComp)}
+          title={`Confirm Payment & Issue License — ${payModalComp.name}`}
+          onClose={() => setPayModalComp(null)}
+        >
+          <div className="space-y-3 text-xs">
+            <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 text-amber-900">
+              Confirming payment will <strong>generate the License Key</strong>, mark <strong>{payModalComp.name}</strong> as Verified, and email the owner with login URLs, license key, features &amp; module tutorials.
+            </div>
+            <Input
+              label="Payment Reference / UTR / Transaction ID *"
+              placeholder="e.g. UTR20261230881234"
+              value={payForm.payment_reference}
+              onChange={(e) => setPayForm({ ...payForm, payment_reference: e.target.value })}
+              required
+            />
+            <div className="grid grid-cols-2 gap-3">
+              <Input
+                label="Amount Received (INR)"
+                type="number"
+                value={payForm.amount_inr}
+                onChange={(e) => setPayForm({ ...payForm, amount_inr: Number(e.target.value) })}
+              />
+              <Input
+                label="Validity (Days)"
+                type="number"
+                value={payForm.validity_days}
+                onChange={(e) => setPayForm({ ...payForm, validity_days: Number(e.target.value) })}
+              />
+            </div>
+            <Select
+              label="License Plan"
+              value={payForm.tier}
+              onChange={(e) => setPayForm({
+                ...payForm,
+                tier: e.target.value,
+                plan_name: e.target.value === 'company_enterprise' ? 'Enterprise Company License' : e.target.value === 'company_pro' ? 'Pro Company License' : 'Growth Company License',
+              })}
+              options={[
+                { value: 'company_growth', label: 'Growth Company License' },
+                { value: 'company_pro', label: 'Pro Company License' },
+                { value: 'company_enterprise', label: 'Enterprise Company License' },
+              ]}
+            />
+            <div className="flex justify-end gap-2 pt-2">
+              <Button variant="outline" onClick={() => setPayModalComp(null)}>Cancel</Button>
+              <Button
+                variant="saffron"
+                loading={confirmPaymentMut.isPending}
+                disabled={payForm.payment_reference.trim().length < 3}
+                onClick={() => confirmPaymentMut.mutate()}
+              >
+                Confirm Payment, Issue License &amp; Email
+              </Button>
+            </div>
+          </div>
+        </Modal>
+      )}
 
       <AdminCompanyDetailModal companyId={selectedCompanyId} onClose={() => setSelectedCompanyId(null)} />
       <AdminCompanyCredentialsModal companyId={credsCompanyId} onClose={() => setCredsCompanyId(null)} />

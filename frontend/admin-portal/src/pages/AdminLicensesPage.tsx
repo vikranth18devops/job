@@ -1,6 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { KeyRound, Plus, RefreshCw, RotateCcw, Search, ShieldCheck } from 'lucide-react';
+import { Copy, Eye, EyeOff, KeyRound, Plus, RefreshCw, RotateCcw, Search, ShieldCheck } from 'lucide-react';
 import { api, Badge, Button, Card, Input, Modal, PageHeader, Select, StatCard, statusTone, useToast } from '@hiresphere/shared-ui';
 
 export const AdminLicensesPage: React.FC = () => {
@@ -12,6 +12,16 @@ export const AdminLicensesPage: React.FC = () => {
   const [statusFilter, setStatusFilter] = useState('');
   const [tierFilter, setTierFilter] = useState('');
   const [companyFilter, setCompanyFilter] = useState('');
+  const [revealedKeys, setRevealedKeys] = useState<Record<string, boolean>>({});
+
+  const regenMut = useMutation({
+    mutationFn: (companyId: string) => api.post(`/admin/employers/${companyId}/license/regenerate`, {}),
+    onSuccess: (r: any) => {
+      toast(r.message || 'License key regenerated!', 'success');
+      qc.invalidateQueries({ queryKey: ['adm-licenses'] });
+    },
+    onError: (e: any) => toast(e.message || 'Could not regenerate license key', 'error'),
+  });
 
   const [form, setForm] = useState({
     license_type: 'company', tier: 'company_growth', plan_name: 'Growth Company License',
@@ -198,7 +208,43 @@ export const AdminLicensesPage: React.FC = () => {
               </tr>
             ) : filteredLicenses.map((l: any) => (
               <tr key={l.id} className="border-b last:border-0 hover:bg-black/[0.02]" style={{ borderColor: 'var(--hs-border)' }}>
-                <td className="p-4 font-mono-num font-bold text-xs">{l.license_key}</td>
+                <td className="p-4">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span className="font-mono-num font-bold text-xs px-2 py-0.5 rounded bg-slate-100 border border-slate-200 select-all">
+                      {revealedKeys[l.id]
+                        ? l.license_key
+                        : `${String(l.license_key || '').slice(0, 3)}${'•'.repeat(Math.max(6, String(l.license_key || '').length - 3))}`}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setRevealedKeys((prev) => ({ ...prev, [l.id]: !prev[l.id] }))}
+                      className="text-[10.5px] font-extrabold text-sky-700 hover:underline inline-flex items-center gap-0.5"
+                      title={revealedKeys[l.id] ? 'Hide key' : 'View full key'}
+                    >
+                      {revealedKeys[l.id] ? <EyeOff className="w-3 h-3" /> : <Eye className="w-3 h-3" />}
+                      {revealedKeys[l.id] ? 'Hide' : 'View'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => { navigator.clipboard?.writeText(l.license_key || ''); toast('License key copied!', 'success'); }}
+                      className="text-[10.5px] font-bold text-slate-600 hover:underline inline-flex items-center gap-0.5"
+                      title="Copy full key"
+                    >
+                      <Copy className="w-3 h-3" /> Copy
+                    </button>
+                    {l.company_id && l.license_type === 'company' && l.status === 'active' && (
+                      <button
+                        type="button"
+                        disabled={regenMut.isPending}
+                        onClick={() => regenMut.mutate(l.company_id)}
+                        className="text-[10.5px] font-extrabold text-amber-700 hover:underline disabled:opacity-40"
+                        title="Regenerate license key (requires re-activation on next owner login)"
+                      >
+                        Regen
+                      </button>
+                    )}
+                  </div>
+                </td>
                 <td className="p-4">
                   <Badge tone={l.license_type === 'company' ? 'indigo' : 'orchid'}>{l.license_type}</Badge>
                   <div className="text-xs mt-1 font-medium">{l.plan_name}</div>

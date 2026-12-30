@@ -35,6 +35,25 @@ const STACK_CAT_STYLE: Record<Exclude<StackCat, 'All'>, { bg: string; color: str
  * Distinct asymmetric hero with live preview cards + Spotlight Tech Stack matrix +
  * Left sticky facet filter rail paired with multi-view paginated job feed.
  */
+function fmtActiveAgo(iso?: string | null): string {
+  if (!iso) return 'Active';
+  const dt = new Date(iso);
+  if (Number.isNaN(dt.getTime())) return 'Active';
+  const diffMs = Date.now() - dt.getTime();
+  const mins = Math.floor(diffMs / 60000);
+  if (mins < 60) return mins <= 1 ? 'Active · Just now' : `Active · ${mins}m ago`;
+  const hrs = Math.floor(mins / 60);
+  if (hrs < 24) return `Active · ${hrs}h ago`;
+  const days = Math.floor(hrs / 24);
+  if (days === 1) return 'Active · 1 day ago';
+  if (days < 7) return `Active · ${days} days ago`;
+  const weeks = Math.floor(days / 7);
+  if (weeks === 1) return 'Active · 1 week ago';
+  if (days < 30) return `Active · ${weeks} weeks ago`;
+  const months = Math.floor(days / 30);
+  return months === 1 ? 'Active · 1 month ago' : `Active · ${months} months ago`;
+}
+
 export const PublicJobsPage: React.FC = () => {
   const [searchQ, setSearchQ] = useState('');
   const [selectedStack, setSelectedStack] = useState<string>('');
@@ -662,6 +681,10 @@ export const PublicJobsPage: React.FC = () => {
                         <div className="flex items-start justify-between gap-3">
                           <CompanyLogo name={j.company_name} logoUrl={j.company_logo_url} color={j.company_brand_color} size={46} />
                           <div className="flex gap-1 flex-wrap justify-end">
+                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">
+                              <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
+                              {fmtActiveAgo(j.published_at || j.created_at)}
+                            </span>
                             {j.is_featured && <Badge tone="saffron">Featured</Badge>}
                             {j.is_urgent && <Badge tone="rose">Urgent</Badge>}
                           </div>
@@ -675,6 +698,9 @@ export const PublicJobsPage: React.FC = () => {
                           <div className="text-[11px] mt-1.5 flex items-center gap-2 flex-wrap" style={{ color: 'var(--hs-muted)' }}>
                             <span className="inline-flex items-center gap-0.5"><MapPin className="w-3 h-3" /> {j.city}</span>
                             <span className="capitalize">· {j.work_mode}</span>
+                            {j.employment_type && (
+                              <span className="capitalize font-semibold text-teal-700">· {String(j.employment_type).replace(/_/g, ' ')}</span>
+                            )}
                             <span>· {j.min_experience}–{j.max_experience} yrs</span>
                           </div>
                         </div>
@@ -700,7 +726,7 @@ export const PublicJobsPage: React.FC = () => {
                 <table className="w-full text-xs">
                   <thead>
                     <tr className="text-left border-b" style={{ color: 'var(--hs-muted)', borderColor: 'var(--hs-border)' }}>
-                      <th className="p-3.5">Role &amp; Company</th><th className="p-3.5">Tech Stack</th><th className="p-3.5">Location</th><th className="p-3.5">Exp</th><th className="p-3.5 text-right">Action</th>
+                      <th className="p-3.5">Role &amp; Company</th><th className="p-3.5">Status</th><th className="p-3.5">Type</th><th className="p-3.5">Tech Stack</th><th className="p-3.5">Location</th><th className="p-3.5">Exp</th><th className="p-3.5 text-right">Action</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -712,6 +738,13 @@ export const PublicJobsPage: React.FC = () => {
                             <div><div className="font-bold text-sm">{j.title}</div><div className="opacity-70">{j.company_name}</div></div>
                           </div>
                         </td>
+                        <td className="p-3.5">
+                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200 whitespace-nowrap">
+                            <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
+                            {fmtActiveAgo(j.published_at || j.created_at)}
+                          </span>
+                        </td>
+                        <td className="p-3.5 capitalize font-semibold whitespace-nowrap">{String(j.employment_type || 'full_time').replace(/_/g, ' ')}</td>
                         <td className="p-3.5"><div className="flex gap-1 flex-wrap">{(j.skills || []).slice(0, 3).map((sk: string) => <Badge key={sk}>{sk}</Badge>)}</div></td>
                         <td className="p-3.5">{j.city} · <span className="capitalize">{j.work_mode}</span></td>
                         <td className="p-3.5 font-mono-num">{j.min_experience}–{j.max_experience}y</td>
@@ -730,6 +763,10 @@ export const PublicJobsPage: React.FC = () => {
                       <div className="space-y-1.5 min-w-0">
                         <div className="flex items-center gap-2 flex-wrap">
                           <h3 className="font-bold text-base">{j.title}</h3>
+                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">
+                            <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
+                            {fmtActiveAgo(j.published_at || j.created_at)}
+                          </span>
                           {j.is_featured && <Badge tone="saffron">Featured</Badge>}
                           {j.is_urgent && <Badge tone="rose">Urgent</Badge>}
                           <Badge tone="jade">{(j.employment_type || '').replace(/_/g, ' ')}</Badge>

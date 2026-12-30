@@ -1,8 +1,9 @@
 import React, { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { Link } from 'react-router-dom';
 import {
-  Briefcase, Building2, Calendar, CheckCircle2, Clock, ExternalLink, Eye,
-  MapPin, Plus, Search, ShieldCheck, Sparkles, Users, Wallet, XCircle,
+  Briefcase, Building2, Calendar, CheckCircle2, Clock, Download, ExternalLink, Eye,
+  LayoutGrid, List, MapPin, Plus, Search, ShieldCheck, Sparkles, UserPlus, Users, Wallet, XCircle,
 } from 'lucide-react';
 import {
   api, Badge, Button, Card, Input, Modal, PageHeader,
@@ -40,6 +41,9 @@ export const JobRequisitionsPage: React.FC = () => {
   const [globalSearch] = useGlobalSearch();
   const [localSearch, setLocalSearch] = useState('');
   const [tab, setTab] = useState<'all' | 'pending' | 'approved' | 'rejected'>('all');
+  const [viewMode, setViewMode] = useState<'cards' | 'table'>('cards');
+  const [deptFilter, setDeptFilter] = useState('ALL');
+  const [urgencyFilter, setUrgencyFilter] = useState('ALL');
   const [open, setOpen] = useState(false);
   const [form, setForm] = useState({ ...EMPTY_FORM });
   const [decisionTarget, setDecisionTarget] = useState<{ req: any; action: 'approve' | 'reject' } | null>(null);
@@ -152,11 +156,32 @@ export const JobRequisitionsPage: React.FC = () => {
     if (tab === 'pending' && it.status !== 'pending_approval') return false;
     if (tab === 'approved' && it.status !== 'approved_posted') return false;
     if (tab === 'rejected' && it.status !== 'rejected') return false;
+    if (deptFilter !== 'ALL' && (it.assigned_department || it.department) !== deptFilter) return false;
+    if (urgencyFilter !== 'ALL' && (it.urgency || 'normal') !== urgencyFilter) return false;
     if (!needle) return true;
     return `${it.req_code} ${it.title} ${it.department} ${it.city} ${it.requested_by_name} ${(it.skills || []).join(' ')}`
       .toLowerCase()
       .includes(needle);
   });
+
+  const exportCsv = () => {
+    const esc = (v: any) => `"${String(v ?? '').replace(/"/g, '""')}"`;
+    const headers = ['Req Code', 'Title', 'Department', 'City', 'Work Mode', 'Openings', 'Exp Min', 'Exp Max', 'Salary Min', 'Salary Max', 'Urgency', 'Status', 'Requested By', 'HR Manager', 'Recruiter'];
+    const rows = visible.map((r) => [
+      r.req_code, r.title, r.assigned_department || r.department, r.city, r.work_mode, r.openings,
+      r.min_experience, r.max_experience, r.salary_min || '', r.salary_max || '',
+      r.urgency, r.status, r.requested_by_name, r.assigned_hr_manager_name || '', r.assigned_recruiter_name || '',
+    ]);
+    const csv = [headers.map(esc).join(','), ...rows.map((r) => r.map(esc).join(','))].join('\n');
+    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `job-requisitions-${new Date().toISOString().slice(0, 10)}.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
+    toast('Exported job requisitions CSV!', 'success');
+  };
 
   return (
     <div className="space-y-5 emp-fade-up">
@@ -181,6 +206,19 @@ export const JobRequisitionsPage: React.FC = () => {
             <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-white/15 border border-white/20 text-xs font-bold backdrop-blur-sm">
               <ShieldCheck className="w-3.5 h-3.5 text-emerald-300" /> {data?.my_level_label || 'Employee'}
             </span>
+            <Link
+              to="/referrals"
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-white/15 hover:bg-white/25 border border-white/25 text-xs font-extrabold text-white transition"
+            >
+              <UserPlus className="w-3.5 h-3.5 text-amber-300" /> Refer Candidate
+            </Link>
+            <button
+              type="button"
+              onClick={exportCsv}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-white/15 hover:bg-white/25 border border-white/25 text-xs font-extrabold text-white transition"
+            >
+              <Download className="w-3.5 h-3.5" /> Export CSV
+            </button>
             <Button
               variant="saffron"
               disabled={!canRaise}
@@ -229,13 +267,13 @@ export const JobRequisitionsPage: React.FC = () => {
         })}
       </div>
 
-      {/* Filter & Search Bar */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+      {/* Advanced Filter, Search & View-Toggle Command Strip */}
+      <Card className="p-3.5 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
         <div className="flex items-center gap-1.5 flex-wrap">
           {([
             ['all', `All (${stats.total})`],
-            ['pending', `Pending Approval (${stats.pending})`],
-            ['approved', `Approved & Posted (${stats.approved_posted})`],
+            ['pending', `Pending (${stats.pending})`],
+            ['approved', `Live Posted (${stats.approved_posted})`],
             ['rejected', `Rejected (${stats.rejected})`],
           ] as const).map(([k, lbl]) => (
             <button
@@ -250,20 +288,81 @@ export const JobRequisitionsPage: React.FC = () => {
             </button>
           ))}
         </div>
-        <div className="flex items-center gap-2 px-3 py-1.5 rounded-xl border bg-white w-full sm:w-64" style={{ borderColor: '#E2E8F0' }}>
-          <Search className="w-3.5 h-3.5 text-slate-400 shrink-0" />
-          <input
-            value={localSearch}
-            onChange={(e) => setLocalSearch(e.target.value)}
-            placeholder="Search role, code, manager..."
-            className="flex-1 text-xs bg-transparent outline-none"
-          />
+        <div className="flex items-center gap-2 flex-wrap">
+          <select value={deptFilter} onChange={(e) => setDeptFilter(e.target.value)} className="px-2.5 py-1.5 rounded-xl border bg-slate-50 text-xs font-semibold" style={{ borderColor: '#E2E8F0' }}>
+            <option value="ALL">All Departments</option>
+            {deptOptions.map((d) => <option key={d} value={d}>{d}</option>)}
+          </select>
+          <select value={urgencyFilter} onChange={(e) => setUrgencyFilter(e.target.value)} className="px-2.5 py-1.5 rounded-xl border bg-slate-50 text-xs font-semibold" style={{ borderColor: '#E2E8F0' }}>
+            <option value="ALL">All Urgencies</option>
+            <option value="critical">Critical</option>
+            <option value="high">High</option>
+            <option value="normal">Normal</option>
+          </select>
+          <div className="flex items-center gap-2 px-3 py-1.5 rounded-xl border bg-white sm:w-52" style={{ borderColor: '#E2E8F0' }}>
+            <Search className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+            <input
+              value={localSearch}
+              onChange={(e) => setLocalSearch(e.target.value)}
+              placeholder="Search role, code..."
+              className="flex-1 text-xs bg-transparent outline-none"
+            />
+          </div>
+          <div className="flex rounded-xl p-0.5 border bg-slate-100" style={{ borderColor: '#E2E8F0' }}>
+            <button type="button" onClick={() => setViewMode('cards')} className={`px-2.5 py-1 rounded-lg text-xs font-bold inline-flex items-center gap-1 ${viewMode === 'cards' ? 'bg-slate-900 text-white' : 'text-slate-600'}`}>
+              <LayoutGrid className="w-3.5 h-3.5" /> Cards
+            </button>
+            <button type="button" onClick={() => setViewMode('table')} className={`px-2.5 py-1 rounded-lg text-xs font-bold inline-flex items-center gap-1 ${viewMode === 'table' ? 'bg-slate-900 text-white' : 'text-slate-600'}`}>
+              <List className="w-3.5 h-3.5" /> Table
+            </button>
+          </div>
         </div>
-      </div>
+      </Card>
 
-      {/* Requisition Cards */}
+      {/* Requisition Cards / Table View */}
       {visible.length === 0 ? (
         <Card className="p-8 text-center text-xs text-slate-500">No job requisitions match your current filter.</Card>
+      ) : viewMode === 'table' ? (
+        <Card className="p-0 overflow-hidden">
+          <div className="overflow-x-auto">
+            <table className="w-full text-xs text-left">
+              <thead className="bg-slate-50 border-b text-[10.5px] font-bold uppercase tracking-wider text-slate-500" style={{ borderColor: '#E2E8F0' }}>
+                <tr>
+                  <th className="px-4 py-3">Req Code &amp; Role</th>
+                  <th className="px-4 py-3">Department</th>
+                  <th className="px-4 py-3">Location / Mode</th>
+                  <th className="px-4 py-3">Budget</th>
+                  <th className="px-4 py-3">HR / Recruiter</th>
+                  <th className="px-4 py-3">Status</th>
+                  <th className="px-4 py-3 text-right">Actions</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y" style={{ borderColor: '#E2E8F0' }}>
+                {visible.map((req) => (
+                  <tr key={req.id} className="hover:bg-slate-50/70">
+                    <td className="px-4 py-3">
+                      <div className="font-mono-num text-[10.5px] font-extrabold text-teal-700">{req.req_code}</div>
+                      <button type="button" onClick={() => setViewReq(req)} className="font-extrabold text-slate-900 hover:text-teal-700 text-left">
+                        {req.title}
+                      </button>
+                    </td>
+                    <td className="px-4 py-3">{req.assigned_department || req.department}</td>
+                    <td className="px-4 py-3">{req.city} ({req.work_mode})</td>
+                    <td className="px-4 py-3 font-mono-num font-bold">{req.salary_min || req.salary_max ? formatSalary(req.salary_min, req.salary_max, req.currency || 'INR') : '—'}</td>
+                    <td className="px-4 py-3 text-[11px]">
+                      <div>HR: {req.assigned_hr_manager_name || '—'}</div>
+                      <div className="text-emerald-700 font-semibold">Rec: {req.assigned_recruiter_name || 'Unassigned'}</div>
+                    </td>
+                    <td className="px-4 py-3"><Badge tone={req.status === 'approved_posted' ? 'jade' : req.status === 'rejected' ? 'rose' : 'saffron'}>{req.status === 'approved_posted' ? 'Live' : req.status === 'rejected' ? 'Rejected' : 'Pending'}</Badge></td>
+                    <td className="px-4 py-3 text-right whitespace-nowrap">
+                      <Button size="sm" variant="outline" onClick={() => setViewReq(req)}><Eye className="w-3.5 h-3.5" /> Review</Button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </Card>
       ) : (
         <div className="space-y-4">
           {visible.map((req) => {
@@ -271,7 +370,11 @@ export const JobRequisitionsPage: React.FC = () => {
             const isPending = req.status === 'pending_approval';
             const curStage = chain[req.current_stage_index] || null;
             return (
-              <Card key={req.id} className="p-5 space-y-4">
+              <Card
+                key={req.id}
+                className="p-5 space-y-4 border-l-4 transition hover:shadow-md"
+                style={{ borderLeftColor: req.urgency === 'critical' ? '#E11D48' : req.urgency === 'high' ? '#EA580C' : '#0F766E' }}
+              >
                 <div className="flex flex-col lg:flex-row lg:items-start justify-between gap-3">
                   <div className="space-y-1 min-w-0">
                     <div className="flex items-center gap-2 flex-wrap">

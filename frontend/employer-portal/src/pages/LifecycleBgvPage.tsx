@@ -6,6 +6,7 @@ import {
   Save, ShieldAlert, ShieldCheck, Unlock, UserCheck, X,
 } from 'lucide-react';
 import { api, API_BASE, Badge, Button, Card, getAccessToken, OfferPackViewerModal, SkeletonCard, useAuth, useToast } from '@hiresphere/shared-ui';
+import { ManualOnboardDrawer } from '../components/ManualOnboardDrawer';
 
 type LTab = 'pipeline' | 'docs' | 'bgv' | 'config';
 
@@ -45,7 +46,7 @@ const BGV_CHECK_OPTS = [
   { value: 'unable_to_verify', label: 'Unable to Verify' },
 ];
 
-export const LifecycleBgvPage: React.FC<{ mode?: 'onboarding' | 'bgv' | 'all' }> = ({ mode = 'all' }) => {
+export const LifecycleBgvPage: React.FC<{ mode?: 'onboarding' | 'bgv' | 'all'; initialManualOnboard?: boolean }> = ({ mode = 'all', initialManualOnboard = false }) => {
   const qc = useQueryClient();
   const navigate = useNavigate();
   const { user } = useAuth();
@@ -61,6 +62,11 @@ export const LifecycleBgvPage: React.FC<{ mode?: 'onboarding' | 'bgv' | 'all' }>
   }, [mode]);
   const [stageFilter, setStageFilter] = useState<string>('ALL');
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [manualOnboardOpen, setManualOnboardOpen] = useState(Boolean(initialManualOnboard));
+
+  useEffect(() => {
+    if (initialManualOnboard) setManualOnboardOpen(true);
+  }, [initialManualOnboard]);
 
   // Modals / forms
   const [historyExpanded, setHistoryExpanded] = useState(false);
@@ -425,9 +431,14 @@ export const LifecycleBgvPage: React.FC<{ mode?: 'onboarding' | 'bgv' | 'all' }>
             <RefreshCw className={`w-3.5 h-3.5 ${q.isFetching ? 'animate-spin' : ''}`} /> {isBgvOnly ? 'Refresh Queue' : ''}
           </Button>
           {!isBgvOnly && (
-            <Button size="sm" variant="saffron" onClick={() => setShowNewReqModal(true)}>
-              <Plus className="w-3.5 h-3.5" /> New REQ-ID
-            </Button>
+            <>
+              <Button size="sm" variant="jade" onClick={() => setManualOnboardOpen(true)}>
+                <UserCheck className="w-3.5 h-3.5" /> Manual Onboard
+              </Button>
+              <Button size="sm" variant="saffron" onClick={() => setShowNewReqModal(true)}>
+                <Plus className="w-3.5 h-3.5" /> New REQ-ID
+              </Button>
+            </>
           )}
         </div>
       </div>
@@ -2113,6 +2124,11 @@ export const LifecycleBgvPage: React.FC<{ mode?: 'onboarding' | 'bgv' | 'all' }>
           </div>
         </Modal>
       )}
+      <ManualOnboardDrawer
+        open={manualOnboardOpen}
+        onClose={() => setManualOnboardOpen(false)}
+        onSuccess={() => q.refetch()}
+      />
     </div>
   );
 };

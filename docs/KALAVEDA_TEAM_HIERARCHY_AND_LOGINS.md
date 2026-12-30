@@ -91,3 +91,18 @@ flowchart TD
 | Screening, Zoom & Paneling (ATS) | ✅ | ✅ | ✅ | — | ✅ *(configurable)* | — | — |
 | BGV Edit & Upload Initial/Final Reports | View Only | View Only | View Only | — | — | **✅ Only** | — |
 | Submit Bank / PF / Tax Details (HRMS) | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
+
+
+## Exit Clearance Dedicated Portals (Segregation of Duties)
+- **IT & Assets Clearance Portal** (`http://127.0.0.1:5194/it-assets`):
+  - **Name:** Siddharth Nair (`IT & Assets Lead`, `IT Team`)
+  - **Role:** `it_executive`
+  - **Email:** `it@kalaveda.example.in`
+  - **Password:** `HireSphere@2026!`
+  - **Scope:** Step #2 exit clearance (laptop/asset recovery, SSO/email/Git revocation) → auto-routes Step #3 to Admin & Facilities.
+- **Admin & Facilities Clearance Portal** (`http://127.0.0.1:5194/facilities`):
+  - **Name:** Ananya Deshmukh (`Admin & Facilities Lead`, `Admin & Facilities`)
+  - **Role:** `admin_executive`
+  - **Email:** `facilities@kalaveda.example.in`
+  - **Password:** `HireSphere@2026!`
+  - **Scope:** Step #3 exit clearance (ID card, access badge, locker keys, parking pass) → auto-routes Step #4 to HR & Exit Interview.

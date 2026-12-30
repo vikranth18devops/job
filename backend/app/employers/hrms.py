@@ -303,6 +303,10 @@ def _build_employees(db: Session, company: Company) -> list[dict]:
             "emergency_contact": meta.get("emergency_contact") or "",
             "pan_masked": meta.get("pan_masked") or "ABCDE••••F",
             "bank_last4": meta.get("bank_last4") or f"{1000 + (idx * 37) % 8999}",
+            "org_assignment_type": meta.get("org_assignment_type") or "main_org",
+            "client_org_name": meta.get("client_org_name") or "",
+            "client_location": meta.get("client_location") or "",
+            "billing_mode": meta.get("billing_mode") or "internal",
         })
 
     # Auto-assign realistic default Reporting Manager hierarchy when unset
@@ -2867,4 +2871,1385 @@ def verify_employee_bank_pf(
     _set_json(db, _bank_pf_key(cid), store, "hrms", f"HRMS bank & PF payout details for {cid}")
     db.commit()
     return ok(rec, msg)
+
+
+# ── Employee External Candidate Referral Program (Open to ALL Employees) ──────
+
+def _referrals_key(cid: str) -> str:
+    return f"hrms_referrals:{cid}"
+
+
+class ExternalReferralCreateIn(BaseModel):
+    job_id: Optional[str] = None
+    job_title: str = Field(..., min_length=2, max_length=160)
+    candidate_name: str = Field(..., min_length=2, max_length=140)
+    candidate_email: str = Field(..., min_length=5, max_length=180)
+    candidate_phone: str = Field(default="", max_length=30)
+    current_location: str = Field(default="", max_length=120)
+    preferred_location: str = Field(default="", max_length=120)
+    experience_years: float = Field(default=0, ge=0, le=50)
+    current_company: str = Field(default="", max_length=140)
+    current_ctc_lpa: Optional[float] = None
+    expected_ctc_lpa: Optional[float] = None
+    qualification: str = Field(default="", max_length=120)
+    earliest_joining_date: Optional[str] = None
+    notice_period_days: int = Field(default=30, ge=0, le=180)
+    linkedin_url: str = Field(default="", max_length=300)
+    portfolio_url: str = Field(default="", max_length=300)
+    skills: list[str] = Field(default_factory=list)
+    relationship: str = Field(default="Former Colleague", max_length=80)
+    notes: str = Field(default="", max_length=600)
+
+
+class ExternalReferralStatusIn(BaseModel):
+    status: str  # submitted | screening | interviewing | offered | hired | bonus_paid | rejected
+    remarks: str = Field(default="", max_length=400)
+
+
+@hrms_router.get("/referrals")
+def list_external_referrals(
+    auth: AuthContext = Depends(get_current_auth),
+    db: Session = Depends(get_db),
+):
+    cid = _require_company_id(auth)
+    company = db.query(Company).filter_by(id=cid).first()
+    items = list(_get_json(db, _referrals_key(cid), []) or [])
+    from app.models import Job
+    open_jobs_rows = (
+        db.query(Job)
+        .filter_by(company_id=cid, status="published", is_deleted=False)
+        .order_by(Job.created_at.desc())
+        .limit(30)
+        .all()
+    )
+    open_jobs = [
+        {
+            "id": j.id,
+            "title": j.title,
+            "department_name": j.department_name or "",
+            "city": j.city or (company.city if company else "Bengaluru"),
+            "work_mode": j.work_mode or "hybrid",
+            "salary_min": j.salary_min,
+            "salary_max": j.salary_max,
+            "currency": j.currency or "INR",
+        }
+        for j in open_jobs_rows
+    ]
+    stats = {
+        "total": len(items),
+        "active": sum(1 for x in items if x.get("status") in ("submitted", "screening", "interviewing", "offered")),
+        "hired": sum(1 for x in items if x.get("status") in ("hired", "bonus_paid")),
+        "total_bonus": sum(int(x.get("referral_bonus") or 25000) for x in items if x.get("status") in ("hired", "bonus_paid")),
+    }
+    return ok({"company_name": company.name if company else "Company", "items": items, "open_jobs": open_jobs, "stats": stats})
+
+
+@hrms_router.post("/referrals", status_code=201)
+def create_external_referral(
+    payload: ExternalReferralCreateIn,
+    auth: AuthContext = Depends(get_current_auth),
+    db: Session = Depends(get_db),
+):
+    cid = _require_company_id(auth)
+    company = db.query(Company).filter_by(id=cid).first()
+    items = list(_get_json(db, _referrals_key(cid), []) or [])
+    code = (company.company_code or "CMP").upper() if company else "CMP"
+    seq = len(items) + 1
+    now_iso = datetime.now(timezone.utc).isoformat()
+    entry = {
+        "id": f"ref_{uuid.uuid4().hex[:8]}",
+        "ref_code": f"REF-{code}-{date.today().year}-{seq:04d}",
+        "company_id": cid,
+        "company_name": company.name if company else "Company",
+        "job_id": payload.job_id,
+        "job_title": payload.job_title.strip(),
+        "candidate_name": payload.candidate_name.strip(),
+        "candidate_email": payload.candidate_email.strip().lower(),
+        "candidate_phone": payload.candidate_phone.strip(),
+        "current_location": payload.current_location.strip(),
+        "preferred_location": payload.preferred_location.strip(),
+        "experience_years": float(payload.experience_years or 0),
+        "current_company": payload.current_company.strip(),
+        "current_ctc_lpa": payload.current_ctc_lpa,
+        "expected_ctc_lpa": payload.expected_ctc_lpa,
+        "qualification": payload.qualification.strip(),
+        "earliest_joining_date": payload.earliest_joining_date,
+        "notice_period_days": int(payload.notice_period_days or 30),
+        "linkedin_url": payload.linkedin_url.strip(),
+        "portfolio_url": payload.portfolio_url.strip(),
+        "skills": [s.strip() for s in payload.skills if s and s.strip()],
+        "relationship": payload.relationship.strip(),
+        "notes": payload.notes.strip(),
+        "referral_bonus": 25000,
+        "status": "invited",
+        "candidate_submitted_at": None,
+        "referred_by_id": auth.user.id,
+        "referred_by_name": auth.user.full_name,
+        "referred_by_email": auth.user.email,
+        "created_at": now_iso,
+        "updated_at": now_iso,
+    }
+    entry["apply_url"] = f"http://127.0.0.1:5193/referral-apply/{entry['ref_code']}"
+    entry["invite_email_html"] = (
+        f"<div style='font-family:Inter,Arial,sans-serif;max-width:600px;margin:0 auto;border:1px solid #E2E8F0;border-radius:16px;overflow:hidden;background:#fff'>"
+        f"<div style='background:linear-gradient(135deg,#0F172A,#3730A3,#0D9488);color:#fff;padding:24px 28px'>"
+        f"<div style='font-size:11px;font-weight:800;letter-spacing:0.12em;text-transform:uppercase;opacity:0.9'>🎉 {entry['company_name']} · Employee Referral Invitation</div>"
+        f"<h2 style='margin:8px 0 0;font-size:21px'>You’ve been referred for {entry['job_title']}!</h2>"
+        f"</div><div style='padding:24px 28px;color:#1E293B;font-size:14px;line-height:1.6'>"
+        f"Hi <strong>{entry['candidate_name']}</strong>,<br/><br/>"
+        f"<strong>{auth.user.full_name}</strong> has referred you for the <strong>{entry['job_title']}</strong> role at <strong>{entry['company_name']}</strong>.<br/><br/>"
+        f"Please complete your candidate profile and submit your application using your unique referral code <strong>{entry['ref_code']}</strong>:<br/>"
+        f"<div style='margin:20px 0'><a href='{entry['apply_url']}' style='display:inline-block;padding:12px 22px;border-radius:10px;background:#4F46E5;color:#fff;text-decoration:none;font-weight:800;font-size:13px'>Complete Referral Application →</a></div>"
+        f"<div style='font-size:12px;color:#64748B'>Direct link: {entry['apply_url']}</div></div></div>"
+    )
+    items.insert(0, entry)
+    _set_json(db, _referrals_key(cid), items, "hrms", f"HRMS external candidate referrals for {cid}")
+
+    # Queue notification to HR team members
+    from app.core.deps import notify_user
+    for m in db.query(CompanyMember).filter_by(company_id=cid, is_active=True).all():
+        if (m.role_code or "").lower() in ("hr_manager", "recruiter", "employer_owner"):
+            notify_user(
+                db, m.user_id, "referral_invited",
+                f"New External Referral: {entry['candidate_name']}",
+                f"{auth.user.full_name} referred {entry['candidate_name']} for {entry['job_title']} ({entry['ref_code']}). Invite emailed to candidate.",
+                "/referrals",
+                send_email=True,
+            )
+    db.commit()
+    return ok(entry, f"Referral {entry['ref_code']} created & invitation email sent to {entry['candidate_email']}!")
+
+
+class PublicReferralSubmitIn(BaseModel):
+    candidate_name: str = Field(..., min_length=2, max_length=140)
+    candidate_email: str = Field(..., min_length=5, max_length=180)
+    candidate_phone: str = Field(..., min_length=6, max_length=30)
+    qualification: str = Field(default="", max_length=120)
+    current_location: str = Field(default="", max_length=120)
+    preferred_location: str = Field(default="", max_length=120)
+    current_company: str = Field(default="", max_length=140)
+    experience_years: float = Field(default=0, ge=0, le=50)
+    current_ctc_lpa: Optional[float] = None
+    expected_ctc_lpa: Optional[float] = None
+    notice_period_days: int = Field(default=30, ge=0, le=180)
+    earliest_joining_date: Optional[str] = None
+    linkedin_url: str = Field(default="", max_length=300)
+    portfolio_url: str = Field(default="", max_length=300)
+    skills: list[str] = Field(default_factory=list)
+    cover_note: str = Field(default="", max_length=1000)
+
+
+def _find_referral_across_companies(db: Session, ref_code: str) -> tuple[Company | None, list[dict], dict | None]:
+    code_up = (ref_code or "").strip().upper()
+    for comp in db.query(Company).all():
+        items = list(_get_json(db, _referrals_key(comp.id), []) or [])
+        for r in items:
+            if (r.get("ref_code") or "").upper() == code_up:
+                return comp, items, r
+    return None, [], None
+
+
+@hrms_router.get("/public/referrals/{ref_code}")
+def get_public_referral(ref_code: str, db: Session = Depends(get_db)):
+    comp, _, r = _find_referral_across_companies(db, ref_code)
+    if not r or not comp:
+        raise AppError("Referral invitation not found or expired.", 404, "REFERRAL_NOT_FOUND")
+    return ok({
+        "ref_code": r["ref_code"],
+        "company_name": comp.name,
+        "job_title": r.get("job_title"),
+        "referred_by_name": r.get("referred_by_name"),
+        "status": r.get("status"),
+        "candidate_submitted_at": r.get("candidate_submitted_at"),
+        "candidate_name": r.get("candidate_name", ""),
+        "candidate_email": r.get("candidate_email", ""),
+        "candidate_phone": r.get("candidate_phone", ""),
+        "qualification": r.get("qualification", ""),
+        "current_location": r.get("current_location", ""),
+        "preferred_location": r.get("preferred_location", ""),
+        "current_company": r.get("current_company", ""),
+        "experience_years": r.get("experience_years", 0),
+        "current_ctc_lpa": r.get("current_ctc_lpa"),
+        "expected_ctc_lpa": r.get("expected_ctc_lpa"),
+        "notice_period_days": r.get("notice_period_days", 30),
+        "earliest_joining_date": r.get("earliest_joining_date") or "",
+        "linkedin_url": r.get("linkedin_url", ""),
+        "portfolio_url": r.get("portfolio_url", ""),
+        "skills": r.get("skills") or [],
+    })
+
+
+@hrms_router.post("/public/referrals/{ref_code}/submit")
+def submit_public_referral(ref_code: str, payload: PublicReferralSubmitIn, db: Session = Depends(get_db)):
+    comp, items, r = _find_referral_across_companies(db, ref_code)
+    if not r or not comp:
+        raise AppError("Referral invitation not found.", 404, "REFERRAL_NOT_FOUND")
+    now_iso = datetime.now(timezone.utc).isoformat()
+    r["candidate_name"] = payload.candidate_name.strip()
+    r["candidate_email"] = payload.candidate_email.strip().lower()
+    r["candidate_phone"] = payload.candidate_phone.strip()
+    r["qualification"] = payload.qualification.strip()
+    r["current_location"] = payload.current_location.strip()
+    r["preferred_location"] = payload.preferred_location.strip()
+    r["current_company"] = payload.current_company.strip()
+    r["experience_years"] = float(payload.experience_years or 0)
+    r["current_ctc_lpa"] = payload.current_ctc_lpa
+    r["expected_ctc_lpa"] = payload.expected_ctc_lpa
+    r["notice_period_days"] = int(payload.notice_period_days or 30)
+    r["earliest_joining_date"] = payload.earliest_joining_date
+    r["linkedin_url"] = payload.linkedin_url.strip()
+    r["portfolio_url"] = payload.portfolio_url.strip()
+    r["skills"] = [s.strip() for s in payload.skills if s and s.strip()]
+    r["candidate_cover_note"] = payload.cover_note.strip()
+    r["status"] = "candidate_submitted"
+    r["candidate_submitted_at"] = now_iso
+    r["updated_at"] = now_iso
+    _set_json(db, _referrals_key(comp.id), items, "hrms", f"HRMS external candidate referrals for {comp.id}")
+
+    from app.core.deps import notify_user
+    if r.get("referred_by_id"):
+        notify_user(
+            db, r["referred_by_id"], "referral_submitted",
+            f"Candidate Submitted Referral: {r['candidate_name']}",
+            f"{r['candidate_name']} completed their application for {r['job_title']} ({r['ref_code']}). Sent to HR for review!",
+            "/referrals",
+            send_email=True,
+            recipient_email=r.get("referred_by_email"),
+        )
+    for m in db.query(CompanyMember).filter_by(company_id=comp.id, is_active=True).all():
+        if (m.role_code or "").lower() in ("hr_manager", "recruiter", "employer_owner"):
+            notify_user(
+                db, m.user_id, "referral_submitted",
+                f"Referral Application Ready: {r['candidate_name']}",
+                f"{r['candidate_name']} submitted full details for {r['job_title']} ({r['ref_code']}). Review in Referral Applications.",
+                "/referrals",
+                send_email=True,
+            )
+    db.commit()
+    return ok({"ref_code": r["ref_code"], "status": r["status"], "company_name": comp.name, "job_title": r["job_title"]}, "Your referral application has been submitted! HR and your referrer have been notified.")
+
+
+_REFERRAL_TO_LIFECYCLE_STATUS = {
+    "candidate_submitted": "Recruitment Initiated",
+    "submitted": "Recruitment Initiated",
+    "screening": "Screening in Progress",
+    "interviewing": "Interview Scheduled",
+    "offered": "Offer Released",
+    "hired": "Offer Confirmed",
+    "bonus_paid": "Offer Confirmed",
+    "rejected": "Rejected",
+}
+
+
+def _sync_referral_to_lifecycle(db: Session, company: Company, target: dict, actor_name: str, remarks: str = ""):
+    mapped = _REFERRAL_TO_LIFECYCLE_STATUS.get(target.get("status", ""))
+    if not mapped:
+        return None
+    from sqlalchemy.orm.attributes import flag_modified
+
+    lc_key = f"lifecycle_bgv:{company.id}"
+    ps_lc = db.query(PlatformSetting).filter_by(key=lc_key).first()
+    if ps_lc and isinstance(ps_lc.value_json, dict):
+        state = dict(ps_lc.value_json)
+    else:
+        state = {"requests": []}
+    reqs = list(state.get("requests") or [])
+    now_iso = datetime.now(timezone.utc).isoformat()
+    ref_code = target.get("ref_code") or f"REF-{uuid.uuid4().hex[:6].upper()}"
+    cand_email = (target.get("candidate_email") or "").strip().lower()
+
+    existing = next(
+        (
+            x for x in reqs
+            if x.get("recruitment_request_id") == ref_code
+            or x.get("referral_id") == target.get("id")
+            or (cand_email and (x.get("candidate_email") or "").strip().lower() == cand_email and x.get("job_title") == target.get("job_title"))
+        ),
+        None,
+    )
+
+    if existing:
+        prev_status = existing.get("status") or "Recruitment Initiated"
+        existing["status"] = mapped
+        existing["updated_at"] = now_iso
+        if not existing.get("screening"):
+            existing["screening"] = {}
+        existing["screening"]["current_ctc_lpa"] = target.get("current_ctc_lpa")
+        existing["screening"]["expected_ctc_lpa"] = target.get("expected_ctc_lpa")
+        existing["screening"]["notice_period_days"] = target.get("notice_period_days")
+        hist = list(existing.get("history") or [])
+        if prev_status != mapped:
+            hist.append({
+                "request_id": existing.get("recruitment_request_id") or ref_code,
+                "previous_status": prev_status,
+                "current_status": mapped,
+                "updated_at": now_iso,
+                "updated_by": actor_name,
+                "candidate_remarks": f"Application moved to {mapped}.",
+                "internal_remarks": f"[Referral Sync {ref_code}] {remarks}".strip(),
+            })
+        existing["history"] = hist
+    else:
+        existing = {
+            "id": f"lcr_{uuid.uuid4().hex[:10]}",
+            "application_id": None,
+            "job_id": target.get("job_id"),
+            "job_title": target.get("job_title") or "Referred Role",
+            "candidate_profile_id": None,
+            "candidate_name": target.get("candidate_name") or "Referred Candidate",
+            "candidate_email": target.get("candidate_email") or "",
+            "candidate_phone": target.get("candidate_phone") or "",
+            "match_score": 85.0,
+            "recruitment_request_id": ref_code,
+            "referral_id": target.get("id"),
+            "source": "employee_referral",
+            "referred_by_name": target.get("referred_by_name") or "",
+            "employee_id": None,
+            "status": mapped,
+            "history": [{
+                "request_id": ref_code,
+                "previous_status": "Referred",
+                "current_status": mapped,
+                "updated_at": now_iso,
+                "updated_by": actor_name,
+                "candidate_remarks": f"Referral application moved to {mapped}.",
+                "internal_remarks": f"[Employee Referral by {target.get('referred_by_name') or 'Employee'}] {remarks}".strip(),
+            }],
+            "offer": None,
+            "documents_stage": "Pending",
+            "documents_locked": False,
+            "documents_deadline": None,
+            "documents_submitted_at": None,
+            "documents": [],
+            "bgv": {},
+            "screening": {
+                "current_company": target.get("current_company") or "",
+                "experience_years": target.get("experience_years") or 0,
+                "current_ctc_lpa": target.get("current_ctc_lpa"),
+                "expected_ctc_lpa": target.get("expected_ctc_lpa"),
+                "notice_period_days": target.get("notice_period_days") or 30,
+                "linkedin_url": target.get("linkedin_url") or "",
+                "skills": target.get("skills") or [],
+                "saved": False,
+            },
+            "interviews": [],
+            "hr_terms": {},
+            "created_at": now_iso,
+            "updated_at": now_iso,
+        }
+        reqs.insert(0, existing)
+
+    state["requests"] = reqs
+    if ps_lc:
+        ps_lc.value_json = state
+        flag_modified(ps_lc, "value_json")
+    else:
+        db.add(PlatformSetting(key=lc_key, category="lifecycle", value_json=state, description=f"ATS lifecycle & BGV state for {company.id}"))
+    return existing
+
+
+@hrms_router.post("/referrals/{ref_id}/status")
+def update_external_referral_status(
+    ref_id: str,
+    payload: ExternalReferralStatusIn,
+    auth: AuthContext = Depends(get_current_auth),
+    db: Session = Depends(get_db),
+):
+    roles = {r.lower() for r in (auth.roles or [])}
+    if not (roles & {"hr_manager", "employer_owner", "employer_admin", "recruiter", "ta_director", "master_super_admin", "platform_admin"}):
+        raise AppError("Only HR, Recruiters, or Admin can update referral statuses.", 403, "HR_ONLY")
+    cid = _require_company_id(auth)
+    company = db.query(Company).filter_by(id=cid).first()
+    items = list(_get_json(db, _referrals_key(cid), []) or [])
+    target = next((x for x in items if x["id"] == ref_id or x["ref_code"] == ref_id), None)
+    if not target:
+        raise AppError("Referral not found.", 404, "NOT_FOUND")
+    allowed = {"invited", "candidate_submitted", "submitted", "screening", "interviewing", "offered", "hired", "bonus_paid", "rejected"}
+    if payload.status not in allowed:
+        raise AppError("Invalid referral status.", 400, "INVALID_STATUS")
+    target["status"] = payload.status
+    target["hr_remarks"] = payload.remarks.strip()
+    target["updated_by"] = auth.user.full_name
+    target["updated_at"] = datetime.now(timezone.utc).isoformat()
+    _set_json(db, _referrals_key(cid), items, "hrms", f"HRMS external candidate referrals for {cid}")
+
+    lc_record = None
+    if company:
+        lc_record = _sync_referral_to_lifecycle(db, company, target, auth.user.full_name, payload.remarks.strip())
+
+    db.commit()
+    return ok(
+        {**target, "lifecycle_request_id": lc_record.get("id") if lc_record else None, "lifecycle_status": lc_record.get("status") if lc_record else None},
+        f"Referral {target['ref_code']} updated to {payload.status} and synced to Screening & Interview.",
+    )
+
+
+# ── Manual Employee Onboarding (Employer Creates Employee Directly) ──────────
+
+class ManualOnboardIn(BaseModel):
+    full_name: str = Field(..., min_length=2, max_length=160)
+    email: str = Field(..., min_length=5, max_length=180)
+    mobile: str = Field(default="", max_length=30)
+    title: str = Field(default="Software Engineer", max_length=140)
+    department_name: str = Field(default="Platform Engineering", max_length=120)
+    role_code: str = Field(default="employee")
+    work_location: str = Field(default="Hyderabad", max_length=120)
+    work_mode: str = Field(default="hybrid")
+    date_of_joining: Optional[str] = None
+    annual_ctc: int = Field(default=1200000, ge=0)
+    employee_code: str = Field(default="", max_length=40)
+    temp_password: str = Field(default="HireSphere@2026!", min_length=6, max_length=64)
+    start_doc_bgv_onboarding: bool = True
+    send_welcome_email: bool = True
+    org_assignment_type: str = Field(default="main_org")  # main_org | client_org
+    client_org_name: str = Field(default="", max_length=160)
+    client_location: str = Field(default="", max_length=140)
+    billing_mode: str = Field(default="internal")  # internal | billable | bench
+
+
+@hrms_router.post("/employees/manual-onboard", status_code=201)
+def manual_onboard_employee(
+    payload: ManualOnboardIn,
+    auth: AuthContext = Depends(get_current_auth),
+    db: Session = Depends(get_db),
+):
+    roles = {r.lower() for r in (auth.roles or [])}
+    if not (roles & {"employer_owner", "employer_admin", "hr_manager", "master_super_admin", "platform_admin"}):
+        raise AppError("Only Employer Owner, Admin, or HR Manager can manually onboard employees.", 403, "HR_ADMIN_ONLY")
+
+    cid = _require_company_id(auth)
+    company = db.query(Company).filter_by(id=cid).first()
+    email = payload.email.strip().lower()
+    if db.query(User).filter_by(email=email).first():
+        raise AppError(f"An account with email '{email}' already exists.", 409, "EMAIL_EXISTS")
+
+    from app.core.security import hash_password
+    from app.models import Department, Role, UserRole
+
+    role_code = (payload.role_code or "employee").strip().lower()
+    role_obj = db.query(Role).filter_by(code=role_code).first()
+    if not role_obj:
+        role_obj = db.query(Role).filter_by(code="employee").first()
+        role_code = role_obj.code if role_obj else "employee"
+
+    dept_obj = db.query(Department).filter_by(company_id=cid, name=payload.department_name.strip()).first()
+    existing_count = db.query(CompanyMember).filter_by(company_id=cid).count()
+    prefix = (company.company_code or "EMP").upper()
+    emp_code = payload.employee_code.strip().upper() or f"{prefix}{existing_count + 1:06d}"
+
+    user = User(
+        email=email,
+        mobile=payload.mobile.strip() or None,
+        full_name=payload.full_name.strip(),
+        password_hash=hash_password(payload.temp_password),
+        user_type="employer",
+        is_active=True,
+        email_verified=True,
+    )
+    db.add(user)
+    db.flush()
+
+    if role_obj:
+        db.add(UserRole(user_id=user.id, role_id=role_obj.id, company_id=cid))
+
+    cm = CompanyMember(
+        company_id=cid,
+        user_id=user.id,
+        department_id=dept_obj.id if dept_obj else None,
+        title=payload.title.strip(),
+        role_code=role_code,
+        is_active=True,
+    )
+    db.add(cm)
+    db.flush()
+
+    doj = payload.date_of_joining or date.today().isoformat()
+    emp_meta = dict(_get_json(db, _emp_meta_key(cid), {}) or {})
+    emp_meta[cm.id] = {
+        "employee_code": emp_code,
+        "date_of_joining": doj,
+        "work_location": f"{payload.work_location.strip()} ({payload.work_mode.title()})",
+        "employment_type": "full_time",
+        "shift": "General (9:30 AM – 6:30 PM)",
+        "base_salary_annual": int(payload.annual_ctc or 0),
+        "onboarding_source": "manual_employer",
+        "org_assignment_type": payload.org_assignment_type,
+        "client_org_name": payload.client_org_name.strip() if payload.org_assignment_type == "client_org" else "",
+        "client_location": payload.client_location.strip() if payload.org_assignment_type == "client_org" else "",
+        "billing_mode": payload.billing_mode if payload.org_assignment_type == "client_org" else "internal",
+    }
+    _set_json(db, _emp_meta_key(cid), emp_meta, "hrms", f"HRMS employee metadata for {cid}")
+
+    # Optionally seed a matching Onboarding & Docs record so HR can collect docs & initiate BGV
+    req_id = None
+    if payload.start_doc_bgv_onboarding:
+        lc_key = f"lifecycle_bgv:{cid}"
+        ps_lc = db.query(PlatformSetting).filter_by(key=lc_key).first()
+        if ps_lc and isinstance(ps_lc.value_json, dict):
+            state = dict(ps_lc.value_json)
+            reqs = list(state.get("requests") or [])
+            seq = len(reqs) + 1
+            req_id = f"REQ-{prefix}-{date.today().year}-{seq:04d}"
+            now_iso = datetime.now(timezone.utc).isoformat()
+            reqs.insert(0, {
+                "id": f"req_{uuid.uuid4().hex[:8]}",
+                "recruitment_request_id": req_id,
+                "candidate_name": user.full_name,
+                "candidate_email": user.email,
+                "job_title": payload.title.strip(),
+                "status": "Offer Confirmed",
+                "employee_id": emp_code,
+                "documents_stage": "Documents Requested",
+                "documents_locked": False,
+                "documents_deadline": (date.today() + timedelta(days=7)).isoformat(),
+                "documents": [],
+                "history": [{
+                    "request_id": req_id,
+                    "previous_status": "Manual Entry",
+                    "current_status": "Offer Confirmed",
+                    "updated_at": now_iso,
+                    "updated_by": auth.user.full_name,
+                    "candidate_remarks": f"Manually onboarded with Employee ID {emp_code}. Welcome email queued.",
+                    "internal_remarks": "Created via Manual Employee Onboarding drawer.",
+                }],
+                "created_at": now_iso,
+                "updated_at": now_iso,
+                "initiated_by": auth.user.full_name,
+            })
+            state["requests"] = reqs
+            ps_lc.value_json = state
+            from sqlalchemy.orm.attributes import flag_modified
+            flag_modified(ps_lc, "value_json")
+
+    if payload.send_welcome_email:
+        from app.core.deps import notify_user
+        notify_user(
+            db, user.id, "manual_onboard_welcome",
+            f"Welcome to {company.name}! Employee ID: {emp_code}",
+            f"Your Employee HRMS account is live at http://127.0.0.1:5196/. Email: {user.email} · Temp Password: {payload.temp_password}",
+            "/me",
+            send_email=True,
+            recipient_email=user.email,
+        )
+
+    db.commit()
+    return ok({
+        "user_id": user.id,
+        "member_id": cm.id,
+        "employee_code": emp_code,
+        "full_name": user.full_name,
+        "email": user.email,
+        "temp_password": payload.temp_password,
+        "role_code": role_code,
+        "department_name": payload.department_name,
+        "recruitment_request_id": req_id,
+        "org_assignment_type": payload.org_assignment_type,
+        "client_org_name": payload.client_org_name.strip() if payload.org_assignment_type == "client_org" else "",
+        "hrms_url": "http://127.0.0.1:5196/",
+    }, f"Employee {user.full_name} ({emp_code}) onboarded successfully!")
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Employee Exit Formalities & Offboarding (HRMS + ATS)
+# ─────────────────────────────────────────────────────────────────────────────
+
+def _exits_key(cid: str) -> str:
+    return f"hrms_exit_requests:{cid}"
+
+
+def _exit_roles_can_manage(roles: set[str]) -> bool:
+    return bool(roles & {
+        "employer_owner", "employer_admin", "hr_manager",
+        "ta_director", "finance_executive", "it_executive", "admin_executive",
+        "master_super_admin", "platform_admin",
+    })
+
+
+_CLEARANCE_ORDER = ["clr_mgr", "clr_it", "clr_adm", "clr_hr", "clr_fin", "clr_client"]
+
+
+def _default_clearance_checklist(org_assignment_type: str = "main_org", client_org_name: str = "") -> list[dict]:
+    items = [
+        {"id": "clr_mgr", "department": "Manager / KT", "task": "Complete knowledge transfer, code/doc handover & active task transition", "status": "pending", "remark": "", "updated_by": "", "updated_at": ""},
+        {"id": "clr_it", "department": "IT & Assets", "task": "Return laptop, charger, peripherals & revoke SSO / email / Git access", "status": "pending", "remark": "", "updated_by": "", "updated_at": ""},
+        {"id": "clr_adm", "department": "Admin & Facilities", "task": "Collect ID card, access badge, locker keys & parking pass", "status": "pending", "remark": "", "updated_by": "", "updated_at": ""},
+        {"id": "clr_hr", "department": "HR & Exit Interview", "task": "Conduct exit interview, NDA reminder & generate relieving letter", "status": "pending", "remark": "", "updated_by": "", "updated_at": ""},
+        {"id": "clr_fin", "department": "Finance & FnF", "task": "Clear expense claims, notice recovery, leave encashment & FnF settlement", "status": "pending", "remark": "", "updated_by": "", "updated_at": ""},
+    ]
+    if org_assignment_type == "client_org":
+        label = f" ({client_org_name})" if client_org_name else ""
+        items.append({
+            "id": "clr_client",
+            "department": f"Client Offboarding{label}",
+            "task": "Revoke client VPN/repo access, submit final client timesheet & confirm handover",
+            "status": "pending",
+            "remark": "",
+            "updated_by": "",
+            "updated_at": "",
+        })
+    return items
+
+
+def _sort_clearance_items(checklist: list[dict]) -> list[dict]:
+    def _rank(item: dict) -> int:
+        cid_item = item.get("id") or ""
+        return _CLEARANCE_ORDER.index(cid_item) if cid_item in _CLEARANCE_ORDER else 99
+    return sorted([dict(c) for c in checklist], key=_rank)
+
+
+def _find_clearance_recipient(db: Session, company: Optional[Company], rec: dict, item_id: str) -> tuple[Optional[str], Optional[str]]:
+    if not company:
+        return (None, None)
+    emps = _build_employees(db, company)
+    if item_id == "clr_mgr":
+        mgr_uid = rec.get("reporting_manager_user_id")
+        mgr = next((e for e in emps if e.get("user_id") == mgr_uid), None)
+        if mgr:
+            return (mgr["user_id"], mgr.get("email"))
+    elif item_id == "clr_fin":
+        fin = next((e for e in emps if e.get("role_code") == "finance_executive"), None)
+        if fin:
+            return (fin["user_id"], fin.get("email"))
+    elif item_id == "clr_hr":
+        hr = next((e for e in emps if e.get("role_code") == "hr_manager"), None)
+        if hr:
+            return (hr["user_id"], hr.get("email"))
+    elif item_id == "clr_it":
+        it = next((e for e in emps if e.get("role_code") == "it_executive"), None) or next(
+            (e for e in emps if "it" in (e.get("department_name") or "").lower() or "devops" in (e.get("title") or "").lower()), None
+        )
+        if it:
+            return (it["user_id"], it.get("email"))
+    elif item_id == "clr_adm":
+        adm = next((e for e in emps if e.get("role_code") == "admin_executive"), None) or next(
+            (e for e in emps if e.get("role_code") in ("employer_admin", "employer_owner")), None
+        )
+        if adm:
+            return (adm["user_id"], adm.get("email"))
+    fallback = next((e for e in emps if e.get("role_code") in ("hr_manager", "employer_admin", "employer_owner")), None)
+    return (fallback["user_id"], fallback.get("email")) if fallback else (None, None)
+
+
+def _persist_exits(db: Session, cid: str, items: list[dict]):
+    from sqlalchemy.orm.attributes import flag_modified
+    key = _exits_key(cid)
+    ps = db.query(PlatformSetting).filter_by(key=key).first()
+    if ps:
+        ps.value_json = items
+        flag_modified(ps, "value_json")
+    else:
+        db.add(PlatformSetting(
+            key=key,
+            category="hrms",
+            value_json=items,
+            description=f"Employee exit formalities & offboarding records for {cid}",
+        ))
+
+
+def _exit_summary(items: list[dict]) -> dict:
+    return {
+        "total": len(items),
+        "pending_manager_approval": sum(1 for x in items if x.get("status") == "pending_manager_approval"),
+        "pending_hr_review": sum(1 for x in items if x.get("status") == "pending_hr_review"),
+        "initiated": sum(1 for x in items if x.get("status") == "initiated"),
+        "notice_period": sum(1 for x in items if x.get("status") == "notice_period"),
+        "clearance_in_progress": sum(1 for x in items if x.get("status") == "clearance_in_progress"),
+        "fnf_pending": sum(1 for x in items if x.get("status") == "fnf_pending"),
+        "completed": sum(1 for x in items if x.get("status") == "completed"),
+        "manager_rejected": sum(1 for x in items if x.get("status") == "manager_rejected"),
+        "withdrawn": sum(1 for x in items if x.get("status") == "withdrawn"),
+    }
+
+
+def _enrich_exit(item: dict) -> dict:
+    raw_list = _sort_clearance_items(item.get("clearance_checklist") or [])
+    mgr_gate_open = item.get("status") not in ("pending_manager_approval", "manager_rejected", "withdrawn")
+    checklist = []
+    prev_done = True
+    current_clearance_dept = ""
+    for order_idx, c in enumerate(raw_list, start=1):
+        c_copy = dict(c)
+        c_copy["step_order"] = order_idx
+        is_done = c_copy.get("status") in ("cleared", "not_applicable")
+        c_copy["unlocked"] = bool(mgr_gate_open and (prev_done or is_done))
+        if mgr_gate_open and prev_done and not is_done and not current_clearance_dept:
+            current_clearance_dept = c_copy.get("department") or ""
+        if not is_done:
+            prev_done = False
+        checklist.append(c_copy)
+
+    total_clr = len(checklist)
+    done_clr = sum(1 for c in checklist if c.get("status") in ("cleared", "not_applicable"))
+    out = dict(item)
+    out["clearance_checklist"] = checklist
+    out["clearance_done"] = done_clr
+    out["clearance_total"] = total_clr
+    out["clearance_pct"] = round((done_clr / total_clr) * 100) if total_clr else 0
+    out["current_clearance_dept"] = current_clearance_dept
+    return out
+
+
+class ExitCreateIn(BaseModel):
+    employee_user_id: Optional[str] = None
+    exit_type: str = Field(default="Resignation", max_length=60)
+    resignation_date: Optional[str] = None
+    last_working_day: Optional[str] = None
+    notice_period_days: int = Field(default=60, ge=0, le=180)
+    notice_waived: bool = False
+    reason_category: str = Field(default="Better Opportunity", max_length=80)
+    reason_details: str = Field(default="", max_length=1500)
+    handover_to_name: str = Field(default="", max_length=140)
+    exit_interview_notes: str = Field(default="", max_length=2000)
+
+
+class ExitUpdateIn(BaseModel):
+    status: Optional[str] = None
+    last_working_day: Optional[str] = None
+    notice_period_days: Optional[int] = Field(default=None, ge=0, le=180)
+    notice_waived: Optional[bool] = None
+    handover_to_name: Optional[str] = None
+    handover_notes: Optional[str] = None
+    exit_interview_notes: Optional[str] = None
+    fnf_status: Optional[str] = None
+    fnf_amount_inr: Optional[int] = None
+    relieving_letter_issued: Optional[bool] = None
+    hr_remarks: Optional[str] = None
+
+
+class ExitClearanceIn(BaseModel):
+    item_id: str
+    status: str = Field(..., pattern="^(pending|requested|cleared|hold|not_applicable)$")
+    remark: str = Field(default="", max_length=500)
+
+
+class ExitManagerDecisionIn(BaseModel):
+    decision: str = Field(..., pattern="^(approve|reject)$")
+    remark: str = Field(default="", max_length=1000)
+
+
+@hrms_router.get("/exits")
+def list_exit_requests(
+    status: Optional[str] = None,
+    q: Optional[str] = None,
+    scope: Optional[str] = None,
+    auth: AuthContext = Depends(get_current_auth),
+    db: Session = Depends(get_db),
+):
+    cid = _require_company_id(auth)
+    company = db.query(Company).filter_by(id=cid).first()
+    roles = {r.lower() for r in (auth.roles or [])}
+    can_manage = _exit_roles_can_manage(roles)
+
+    raw_items = list(_get_json(db, _exits_key(cid), []) or [])
+    items = [_enrich_exit(x) for x in raw_items]
+
+    employees = _build_employees(db, company) if company else []
+    me_emp = next((e for e in employees if e["user_id"] == auth.user.id), None)
+    my_member_id = me_emp.get("member_id") if me_emp else None
+
+    # Exits where logged-in user is the assigned reporting manager (for Manager Approvals queue)
+    manager_approvals = [
+        x for x in items
+        if x.get("reporting_manager_user_id") == auth.user.id
+        or (my_member_id and x.get("reporting_manager_member_id") == my_member_id)
+    ]
+
+    # Employees only see their own exit record unless HR/Owner/Admin/Finance
+    if scope == "manager":
+        visible = list(manager_approvals)
+    elif not can_manage or scope == "mine":
+        visible = [x for x in items if x.get("employee_user_id") == auth.user.id]
+    else:
+        # HR/ATS default queue excludes unapproved employee resignations unless explicitly filtered
+        if status and status.lower() == "pending_manager_approval":
+            visible = [x for x in items if x.get("status") == "pending_manager_approval"]
+        elif status and status.lower() == "manager_rejected":
+            visible = [x for x in items if x.get("status") == "manager_rejected"]
+        elif status and status.lower() != "all":
+            visible = [x for x in items if (x.get("status") or "").lower() == status.lower()]
+        else:
+            visible = [
+                x for x in items
+                if x.get("status") not in ("pending_manager_approval", "manager_rejected")
+                or x.get("manager_approved") is True
+            ]
+
+    if scope in ("mine", "manager") and status and status.lower() != "all":
+        visible = [x for x in visible if (x.get("status") or "").lower() == status.lower()]
+    if q and q.strip():
+        needle = q.strip().lower()
+        visible = [
+            x for x in visible
+            if needle in " ".join([
+                x.get("exit_code", ""),
+                x.get("employee_name", ""),
+                x.get("employee_code", ""),
+                x.get("employee_email", ""),
+                x.get("department_name", ""),
+                x.get("exit_type", ""),
+                x.get("client_org_name", ""),
+                x.get("reason_category", ""),
+            ]).lower()
+        ]
+
+    my_mgr_id = me_emp.get("reporting_manager_id") if me_emp else None
+    my_dept = (me_emp.get("department_name") or "").strip().lower() if me_emp else ""
+
+    colleagues = []
+    for e in employees:
+        if not e.get("is_active", True) or e["user_id"] == auth.user.id:
+            continue
+        is_mgr = bool(my_mgr_id and (e.get("member_id") == my_mgr_id or e.get("user_id") == my_mgr_id))
+        is_direct_report = bool(my_member_id and e.get("reporting_manager_id") in (my_member_id, auth.user.id))
+        is_same_dept = bool(my_dept and (e.get("department_name") or "").strip().lower() == my_dept)
+        if is_mgr:
+            relation = "reporting_manager"
+        elif is_direct_report or is_same_dept:
+            relation = "team_member"
+        else:
+            relation = "other"
+        colleagues.append({
+            "user_id": e["user_id"],
+            "member_id": e["member_id"],
+            "employee_code": e["employee_code"],
+            "full_name": e["full_name"],
+            "department_name": e["department_name"],
+            "title": e["title"],
+            "reporting_manager_id": e.get("reporting_manager_id"),
+            "relation": relation,
+        })
+
+    # Sort: Reporting Manager first, then Team Members, then Others
+    order = {"reporting_manager": 0, "team_member": 1, "other": 2}
+    colleagues.sort(key=lambda c: (order.get(c["relation"], 9), c["full_name"].lower()))
+
+    # Overall counts for HR including pending_manager_approval badge
+    all_summary = _exit_summary(items)
+
+    return ok({
+        "items": visible,
+        "summary": all_summary if can_manage else _exit_summary(visible),
+        "can_manage": can_manage,
+        "is_manager": len(manager_approvals) > 0 or bool(roles & {"hiring_manager", "ta_director", "employer_admin", "employer_owner", "hr_manager"}),
+        "manager_pending_count": sum(1 for x in manager_approvals if x.get("status") == "pending_manager_approval"),
+        "colleagues": colleagues,
+        "employees": [
+            {
+                "user_id": e["user_id"],
+                "member_id": e["member_id"],
+                "employee_code": e["employee_code"],
+                "full_name": e["full_name"],
+                "email": e["email"],
+                "department_name": e["department_name"],
+                "title": e["title"],
+                "reporting_manager_id": e.get("reporting_manager_id"),
+                "org_assignment_type": e.get("org_assignment_type", "main_org"),
+                "client_org_name": e.get("client_org_name", ""),
+                "is_active": e.get("is_active", True),
+            }
+            for e in (employees if can_manage else [])
+        ],
+    })
+
+
+@hrms_router.post("/exits", status_code=201)
+def create_exit_request(
+    payload: ExitCreateIn,
+    auth: AuthContext = Depends(get_current_auth),
+    db: Session = Depends(get_db),
+):
+    cid = _require_company_id(auth)
+    company = db.query(Company).filter_by(id=cid).first()
+    if not company:
+        raise AppError("Company not found.", 404, "COMPANY_NOT_FOUND")
+    roles = {r.lower() for r in (auth.roles or [])}
+    can_manage = _exit_roles_can_manage(roles)
+
+    target_user_id = payload.employee_user_id or auth.user.id
+    if target_user_id != auth.user.id and not can_manage:
+        raise AppError("Only HR, Admin, or Owner can initiate exit formalities for another employee.", 403, "HR_ADMIN_ONLY")
+
+    if not payload.reason_details or len(payload.reason_details.strip()) < 30:
+        raise AppError("Please provide detailed Reason Details & Message to HR (minimum 30 characters).", 400, "REASON_TOO_SHORT")
+
+    employees = _build_employees(db, company)
+    emp = next((e for e in employees if e["user_id"] == target_user_id), None)
+    if not emp:
+        raise AppError("Employee not found in this organization.", 404, "EMPLOYEE_NOT_FOUND")
+
+    items = list(_get_json(db, _exits_key(cid), []) or [])
+    active_dup = next(
+        (x for x in items if x.get("employee_user_id") == target_user_id and x.get("status") not in ("completed", "withdrawn")),
+        None,
+    )
+    if active_dup:
+        raise AppError(f"An active exit request ({active_dup.get('exit_code')}) already exists for {emp['full_name']}.", 409, "EXIT_EXISTS")
+
+    res_date = payload.resignation_date or date.today().isoformat()
+    try:
+        base_dt = date.fromisoformat(res_date[:10])
+    except Exception:
+        base_dt = date.today()
+        res_date = base_dt.isoformat()
+    lwd = payload.last_working_day or (
+        base_dt.isoformat() if payload.notice_waived else (base_dt + timedelta(days=payload.notice_period_days)).isoformat()
+    )
+
+    prefix = (company.company_code or "EXT").upper()[:4]
+    exit_code = f"EXT-{prefix}-{date.today().year}-{len(items) + 1:03d}"
+    now_iso = datetime.now(timezone.utc).isoformat()
+
+    # Resolve employee's Reporting Manager for 2-stage approval (Employee -> Manager -> HR)
+    mgr_id = emp.get("reporting_manager_id")
+    mgr_emp = next(
+        (e for e in employees if mgr_id and (e["member_id"] == mgr_id or e["user_id"] == mgr_id)),
+        None,
+    )
+    # If HR/Owner initiates directly, manager stage is bypassed; employee self-service goes to Manager first
+    is_hr_initiated = can_manage and target_user_id != auth.user.id
+    if is_hr_initiated or not mgr_emp:
+        initial_status = "notice_period" if is_hr_initiated else "pending_hr_review"
+        mgr_approved = is_hr_initiated
+        mgr_approval_status = "approved" if is_hr_initiated else "not_assigned"
+    else:
+        initial_status = "pending_manager_approval"
+        mgr_approved = False
+        mgr_approval_status = "pending"
+
+    org_type = emp.get("org_assignment_type") or "main_org"
+    client_name = emp.get("client_org_name") or ""
+
+    record = {
+        "id": f"exit_{uuid.uuid4().hex[:8]}",
+        "exit_code": exit_code,
+        "employee_user_id": emp["user_id"],
+        "member_id": emp["member_id"],
+        "employee_code": emp["employee_code"],
+        "employee_name": emp["full_name"],
+        "employee_email": emp["email"],
+        "department_name": emp["department_name"],
+        "title": emp["title"],
+        "org_assignment_type": org_type,
+        "client_org_name": client_name,
+        "exit_type": payload.exit_type.strip() or "Resignation",
+        "status": initial_status,
+        "resignation_date": res_date,
+        "last_working_day": lwd,
+        "notice_period_days": int(payload.notice_period_days),
+        "notice_waived": bool(payload.notice_waived),
+        "reason_category": payload.reason_category.strip() or "Other",
+        "reason_details": payload.reason_details.strip(),
+        "handover_to_name": payload.handover_to_name.strip(),
+        "handover_notes": "",
+        "exit_interview_notes": payload.exit_interview_notes.strip(),
+        "hr_remarks": "",
+        "reporting_manager_user_id": mgr_emp["user_id"] if mgr_emp else None,
+        "reporting_manager_member_id": mgr_emp["member_id"] if mgr_emp else None,
+        "reporting_manager_name": mgr_emp["full_name"] if mgr_emp else "",
+        "reporting_manager_email": mgr_emp["email"] if mgr_emp else "",
+        "manager_approved": mgr_approved,
+        "manager_approval_status": mgr_approval_status,
+        "manager_remark": "",
+        "manager_decided_at": now_iso if is_hr_initiated else None,
+        "manager_decided_by": auth.user.full_name if is_hr_initiated else "",
+        "fnf_status": "pending",
+        "fnf_amount_inr": None,
+        "relieving_letter_issued": False,
+        "clearance_checklist": _default_clearance_checklist(org_type, client_name),
+        "initiated_by": auth.user.full_name,
+        "initiated_by_id": auth.user.id,
+        "created_at": now_iso,
+        "updated_at": now_iso,
+        "completed_at": None,
+        "history": [{
+            "action": "Resignation Submitted — Sent to Manager" if initial_status == "pending_manager_approval" else "Exit Initiated",
+            "by": auth.user.full_name,
+            "at": now_iso,
+            "note": f"{payload.exit_type} · LWD {lwd} · {payload.reason_category}" + (f" · Awaiting {mgr_emp['full_name']}" if initial_status == "pending_manager_approval" and mgr_emp else ""),
+        }],
+    }
+    items.insert(0, record)
+    _persist_exits(db, cid, items)
+
+    from app.core.deps import notify_user
+    if initial_status == "pending_manager_approval" and mgr_emp:
+        notify_user(
+            db,
+            mgr_emp["user_id"],
+            "hrms_exit_manager_review",
+            f"Action Required: Resignation from {emp['full_name']} ({exit_code})",
+            f"{emp['full_name']} submitted a resignation ({payload.exit_type}, LWD: {lwd}). Approve to route it to HR.",
+            "/exits",
+            send_email=True,
+            recipient_email=mgr_emp.get("email"),
+        )
+
+    log_audit(db, "hrms.exit.created", "exit_request", record["id"], auth=auth, company_id=cid, new_value={"exit_code": exit_code, "employee": emp["employee_code"], "status": initial_status})
+    db.commit()
+    msg = (
+        f"Resignation {exit_code} submitted and routed to your Reporting Manager ({mgr_emp['full_name']}) for approval."
+        if initial_status == "pending_manager_approval" and mgr_emp
+        else f"Exit formalities {exit_code} initiated for {emp['full_name']}."
+    )
+    return ok(_enrich_exit(record), msg)
+
+
+@hrms_router.post("/exits/{exit_id}/manager-decision")
+def exit_manager_decision(
+    exit_id: str,
+    payload: ExitManagerDecisionIn,
+    auth: AuthContext = Depends(get_current_auth),
+    db: Session = Depends(get_db),
+):
+    cid = _require_company_id(auth)
+    roles = {r.lower() for r in (auth.roles or [])}
+    can_manage = _exit_roles_can_manage(roles)
+
+    items = list(_get_json(db, _exits_key(cid), []) or [])
+    idx = next((i for i, x in enumerate(items) if x.get("id") == exit_id), -1)
+    if idx < 0:
+        raise AppError("Exit request not found.", 404, "EXIT_NOT_FOUND")
+    rec = dict(items[idx])
+
+    is_assigned_mgr = rec.get("reporting_manager_user_id") == auth.user.id
+    if not is_assigned_mgr and not can_manage:
+        raise AppError("Only the assigned Reporting Manager or HR/Owner can approve this resignation.", 403, "MANAGER_ONLY")
+    if rec.get("status") != "pending_manager_approval":
+        raise AppError("This resignation is not awaiting manager approval.", 400, "INVALID_STAGE")
+
+    now_iso = datetime.now(timezone.utc).isoformat()
+    hist = list(rec.get("history") or [])
+
+    from app.core.deps import notify_user
+    if payload.decision == "approve":
+        rec["status"] = "pending_hr_review"
+        rec["manager_approved"] = True
+        rec["manager_approval_status"] = "approved"
+        rec["manager_remark"] = payload.remark.strip()
+        rec["manager_decided_at"] = now_iso
+        rec["manager_decided_by"] = auth.user.full_name
+        # Auto-sort and unlock Step 1 (Manager / KT) clearance for sequential team routing
+        cl = _sort_clearance_items(rec.get("clearance_checklist") or _default_clearance_checklist(rec.get("org_assignment_type", "main_org"), rec.get("client_org_name", "")))
+        if cl and cl[0].get("status") == "pending":
+            cl[0]["status"] = "requested"
+            cl[0]["remark"] = "Auto-requested after Manager approval"
+        rec["clearance_checklist"] = cl
+        hist.insert(0, {
+            "action": "Manager Approved — Routed to HR & Step 1 (Manager / KT) Requested",
+            "by": auth.user.full_name,
+            "at": now_iso,
+            "note": payload.remark.strip() or "Approved and forwarded to HR Exit Formalities queue.",
+        })
+        if rec.get("employee_user_id"):
+            notify_user(
+                db,
+                rec["employee_user_id"],
+                "hrms_exit_mgr_approved",
+                f"Resignation Approved by Manager — {rec.get('exit_code')}",
+                f"{auth.user.full_name} approved your resignation. It has now been routed to HR for offboarding formalities.",
+                "/exits",
+                send_email=True,
+                recipient_email=rec.get("employee_email"),
+            )
+        msg = f"Resignation {rec.get('exit_code')} approved and routed to HR!"
+    else:
+        rec["status"] = "manager_rejected"
+        rec["manager_approved"] = False
+        rec["manager_approval_status"] = "rejected"
+        rec["manager_remark"] = payload.remark.strip()
+        rec["manager_decided_at"] = now_iso
+        rec["manager_decided_by"] = auth.user.full_name
+        hist.insert(0, {
+            "action": "Manager Rejected Resignation",
+            "by": auth.user.full_name,
+            "at": now_iso,
+            "note": payload.remark.strip() or "Returned to employee.",
+        })
+        if rec.get("employee_user_id"):
+            notify_user(
+                db,
+                rec["employee_user_id"],
+                "hrms_exit_mgr_rejected",
+                f"Resignation Returned by Manager — {rec.get('exit_code')}",
+                f"{auth.user.full_name} did not approve your resignation request. Remark: {payload.remark.strip() or 'Please discuss directly.'}",
+                "/exits",
+                send_email=True,
+                recipient_email=rec.get("employee_email"),
+            )
+        msg = f"Resignation {rec.get('exit_code')} rejected and returned to employee."
+
+    rec["updated_at"] = now_iso
+    rec["history"] = hist[:40]
+    items[idx] = rec
+    _persist_exits(db, cid, items)
+    log_audit(db, f"hrms.exit.manager_{payload.decision}", "exit_request", rec["id"], auth=auth, company_id=cid, new_value={"exit_code": rec.get("exit_code")})
+    db.commit()
+    return ok(_enrich_exit(rec), msg)
+
+
+@hrms_router.patch("/exits/{exit_id}")
+def update_exit_request(
+    exit_id: str,
+    payload: ExitUpdateIn,
+    auth: AuthContext = Depends(get_current_auth),
+    db: Session = Depends(get_db),
+):
+    cid = _require_company_id(auth)
+    roles = {r.lower() for r in (auth.roles or [])}
+    can_manage = _exit_roles_can_manage(roles)
+
+    items = list(_get_json(db, _exits_key(cid), []) or [])
+    idx = next((i for i, x in enumerate(items) if x.get("id") == exit_id), -1)
+    if idx < 0:
+        raise AppError("Exit request not found.", 404, "EXIT_NOT_FOUND")
+    rec = dict(items[idx])
+
+    is_owner_emp = rec.get("employee_user_id") == auth.user.id
+    if not can_manage and not is_owner_emp:
+        raise AppError("Not authorized to update this exit request.", 403, "FORBIDDEN")
+
+    now_iso = datetime.now(timezone.utc).isoformat()
+    changes = []
+
+    if is_owner_emp and not can_manage:
+        if payload.handover_notes is not None:
+            rec["handover_notes"] = payload.handover_notes.strip()
+            changes.append("Handover notes updated")
+        if payload.exit_interview_notes is not None:
+            rec["exit_interview_notes"] = payload.exit_interview_notes.strip()
+            changes.append("Exit feedback updated")
+        if payload.status == "withdrawn" and rec.get("status") in ("pending_manager_approval", "pending_hr_review", "initiated", "notice_period"):
+            rec["status"] = "withdrawn"
+            changes.append("Resignation withdrawn by employee")
+    else:
+        if payload.status and payload.status != rec.get("status"):
+            valid_statuses = {"pending_manager_approval", "manager_rejected", "pending_hr_review", "initiated", "notice_period", "clearance_in_progress", "fnf_pending", "completed", "withdrawn"}
+            if payload.status not in valid_statuses:
+                raise AppError("Invalid exit status.", 400, "INVALID_STATUS")
+            rec["status"] = payload.status
+            changes.append(f"Status → {payload.status.replace('_', ' ').title()}")
+        if payload.last_working_day is not None:
+            rec["last_working_day"] = payload.last_working_day
+            changes.append(f"LWD → {payload.last_working_day}")
+        if payload.notice_period_days is not None:
+            rec["notice_period_days"] = int(payload.notice_period_days)
+        if payload.notice_waived is not None:
+            rec["notice_waived"] = bool(payload.notice_waived)
+        if payload.handover_to_name is not None:
+            rec["handover_to_name"] = payload.handover_to_name.strip()
+        if payload.handover_notes is not None:
+            rec["handover_notes"] = payload.handover_notes.strip()
+        if payload.exit_interview_notes is not None:
+            rec["exit_interview_notes"] = payload.exit_interview_notes.strip()
+        if payload.hr_remarks is not None:
+            rec["hr_remarks"] = payload.hr_remarks.strip()
+        if payload.fnf_status is not None:
+            rec["fnf_status"] = payload.fnf_status
+            changes.append(f"FnF → {payload.fnf_status}")
+        if payload.fnf_amount_inr is not None:
+            rec["fnf_amount_inr"] = int(payload.fnf_amount_inr)
+        if payload.relieving_letter_issued is not None:
+            rec["relieving_letter_issued"] = bool(payload.relieving_letter_issued)
+            if payload.relieving_letter_issued:
+                changes.append("Relieving letter issued")
+
+    rec["updated_at"] = now_iso
+    hist = list(rec.get("history") or [])
+    if changes:
+        hist.insert(0, {"action": "; ".join(changes), "by": auth.user.full_name, "at": now_iso, "note": ""})
+    rec["history"] = hist[:40]
+    items[idx] = rec
+    _persist_exits(db, cid, items)
+    db.commit()
+    return ok(_enrich_exit(rec), "Exit formalities updated.")
+
+
+@hrms_router.post("/exits/{exit_id}/clearance")
+def update_exit_clearance(
+    exit_id: str,
+    payload: ExitClearanceIn,
+    auth: AuthContext = Depends(get_current_auth),
+    db: Session = Depends(get_db),
+):
+    cid = _require_company_id(auth)
+    roles = {r.lower() for r in (auth.roles or [])}
+
+    items = list(_get_json(db, _exits_key(cid), []) or [])
+    idx = next((i for i, x in enumerate(items) if x.get("id") == exit_id), -1)
+    if idx < 0:
+        raise AppError("Exit request not found.", 404, "EXIT_NOT_FOUND")
+    rec = dict(items[idx])
+
+    is_assigned_mgr = rec.get("reporting_manager_user_id") == auth.user.id
+    if not _exit_roles_can_manage(roles) and not is_assigned_mgr:
+        raise AppError("Only authorized department teams or the assigned Reporting Manager can update clearances.", 403, "HR_ADMIN_ONLY")
+
+    # Enforce strict respective-team ownership (HR portal is view-only for non-HR steps)
+    is_super = bool(roles & {"master_super_admin", "platform_admin"})
+    is_hr_team = bool(roles & {"hr_manager", "employer_owner", "employer_admin", "ta_director"})
+    is_it_team = "it_executive" in roles
+    is_adm_team = "admin_executive" in roles
+    is_fin_team = "finance_executive" in roles
+
+    if not is_super:
+        if payload.item_id == "clr_mgr" and not is_assigned_mgr:
+            raise AppError("Step #1 (Manager / KT) can only be approved by the assigned Reporting Manager in HRMS.", 403, "DEPT_SCOPE_ONLY")
+        if payload.item_id == "clr_it" and not is_it_team:
+            raise AppError("Step #2 (IT & Assets) can only be approved from the IT & Assets Portal.", 403, "DEPT_SCOPE_ONLY")
+        if payload.item_id == "clr_adm" and not is_adm_team:
+            raise AppError("Step #3 (Admin & Facilities) can only be approved from the Admin & Facilities Portal.", 403, "DEPT_SCOPE_ONLY")
+        if payload.item_id == "clr_hr" and not is_hr_team:
+            raise AppError("Step #4 (HR & Exit Interview) can only be approved by HR.", 403, "DEPT_SCOPE_ONLY")
+        if payload.item_id == "clr_fin" and not is_fin_team:
+            raise AppError("Step #5 (Finance & FnF) can only be approved from the Finance & Payroll Portal.", 403, "DEPT_SCOPE_ONLY")
+    if rec.get("status") == "pending_manager_approval":
+        raise AppError("Manager approval is required before HR can process department clearances.", 400, "MANAGER_APPROVAL_REQUIRED")
+    if rec.get("status") == "manager_rejected":
+        raise AppError("This resignation was rejected by the Reporting Manager.", 400, "MANAGER_REJECTED")
+    checklist = _sort_clearance_items(rec.get("clearance_checklist") or [])
+    now_iso = datetime.now(timezone.utc).isoformat()
+    match_idx = next((i for i, c in enumerate(checklist) if c.get("id") == payload.item_id), -1)
+    if match_idx < 0:
+        raise AppError("Clearance item not found.", 404, "CLEARANCE_NOT_FOUND")
+
+    # Enforce strict sequential approval order (1 -> 2 -> 3 -> 4 -> 5 -> 6)
+    for prev_i in range(match_idx):
+        prev_c = checklist[prev_i]
+        if prev_c.get("status") not in ("cleared", "not_applicable"):
+            raise AppError(
+                f"Complete Step {prev_i + 1} ({prev_c.get('department')}) before updating {checklist[match_idx].get('department')}.",
+                400,
+                "CLEARANCE_SEQUENCE_LOCKED",
+            )
+
+    matched = checklist[match_idx]
+    matched["status"] = payload.status
+    matched["remark"] = payload.remark.strip()
+    matched["updated_by"] = auth.user.full_name
+    matched["updated_at"] = now_iso
+
+    # Automatically unlock and notify the next department in sequence once current step is cleared
+    next_team_notified = ""
+    if payload.status in ("cleared", "not_applicable") and match_idx + 1 < len(checklist):
+        nxt = checklist[match_idx + 1]
+        if nxt.get("status") == "pending":
+            nxt["status"] = "requested"
+            nxt["remark"] = f"Auto-routed after {matched.get('department')} cleared"
+            next_team_notified = nxt.get("department") or ""
+            company = db.query(Company).filter_by(id=cid).first()
+            rec_uid, rec_email = _find_clearance_recipient(db, company, rec, nxt.get("id", ""))
+            if rec_uid:
+                from app.core.deps import notify_user
+                notify_user(
+                    db,
+                    rec_uid,
+                    "hrms_exit_clearance_requested",
+                    f"Exit Clearance Required: {nxt.get('department')} — {rec.get('exit_code')}",
+                    f"{matched.get('department')} cleared {rec.get('employee_name')}. Please complete Step {match_idx + 2} ({nxt.get('department')}) clearance.",
+                    "/exits",
+                    send_email=True,
+                    recipient_email=rec_email,
+                )
+
+    rec["clearance_checklist"] = checklist
+    all_cleared = all(c.get("status") in ("cleared", "not_applicable") for c in checklist)
+    if rec.get("status") in ("pending_hr_review", "initiated", "notice_period"):
+        rec["status"] = "clearance_in_progress"
+    if all_cleared and rec.get("status") == "clearance_in_progress":
+        rec["status"] = "fnf_pending"
+    rec["updated_at"] = now_iso
+    hist = list(rec.get("history") or [])
+    hist.insert(0, {
+        "action": f"Clearance #{match_idx + 1}: {matched['department']} → {payload.status.replace('_', ' ').title()}",
+        "by": auth.user.full_name,
+        "at": now_iso,
+        "note": (payload.remark.strip() + (f" · Auto-routed to {next_team_notified}" if next_team_notified else "")).strip(" ·"),
+    })
+    rec["history"] = hist[:40]
+    items[idx] = rec
+    _persist_exits(db, cid, items)
+    db.commit()
+    return ok(
+        _enrich_exit(rec),
+        f"{matched['department']} marked {payload.status.replace('_', ' ')}" + (f" · Request routed to {next_team_notified}!" if next_team_notified else "."),
+    )
+
+
+@hrms_router.post("/exits/{exit_id}/complete")
+def complete_exit_request(
+    exit_id: str,
+    auth: AuthContext = Depends(get_current_auth),
+    db: Session = Depends(get_db),
+):
+    cid = _require_company_id(auth)
+    roles = {r.lower() for r in (auth.roles or [])}
+    if not _exit_roles_can_manage(roles):
+        raise AppError("Only HR, Admin, or Owner can complete an employee exit.", 403, "HR_ADMIN_ONLY")
+
+    items = list(_get_json(db, _exits_key(cid), []) or [])
+    idx = next((i for i, x in enumerate(items) if x.get("id") == exit_id), -1)
+    if idx < 0:
+        raise AppError("Exit request not found.", 404, "EXIT_NOT_FOUND")
+    rec = dict(items[idx])
+    if rec.get("status") == "pending_manager_approval":
+        raise AppError("Manager approval is required before completing this exit.", 400, "MANAGER_APPROVAL_REQUIRED")
+    if rec.get("status") == "manager_rejected":
+        raise AppError("This resignation was rejected by the Reporting Manager.", 400, "MANAGER_REJECTED")
+    checklist = _sort_clearance_items(rec.get("clearance_checklist") or [])
+    incomplete = [c.get("department") for c in checklist if c.get("status") not in ("cleared", "not_applicable")]
+    if incomplete:
+        raise AppError(
+            f"All department clearance stages must be approved before completing exit. Pending: {', '.join(incomplete)}.",
+            400,
+            "CLEARANCES_INCOMPLETE",
+        )
+    now_iso = datetime.now(timezone.utc).isoformat()
+    rec["status"] = "completed"
+    rec["fnf_status"] = "settled"
+    rec["relieving_letter_issued"] = True
+    rec["completed_at"] = now_iso
+    rec["updated_at"] = now_iso
+    hist = list(rec.get("history") or [])
+    hist.insert(0, {
+        "action": "Exit Completed & Relieving Letter Issued",
+        "by": auth.user.full_name,
+        "at": now_iso,
+        "note": f"Final working day: {rec.get('last_working_day')}",
+    })
+    rec["history"] = hist[:40]
+    items[idx] = rec
+    _persist_exits(db, cid, items)
+
+    # Mark employee metadata with exit_date & employment_status
+    emp_meta = dict(_get_json(db, _emp_meta_key(cid), {}) or {})
+    mid = rec.get("member_id")
+    if mid:
+        m_meta = dict(emp_meta.get(mid) or {})
+        m_meta["employment_status"] = "exited"
+        m_meta["exit_date"] = rec.get("last_working_day") or date.today().isoformat()
+        emp_meta[mid] = m_meta
+        from sqlalchemy.orm.attributes import flag_modified
+        ps_emp = db.query(PlatformSetting).filter_by(key=_emp_meta_key(cid)).first()
+        if ps_emp:
+            ps_emp.value_json = emp_meta
+            flag_modified(ps_emp, "value_json")
+        else:
+            db.add(PlatformSetting(key=_emp_meta_key(cid), category="hrms", value_json=emp_meta, description=f"HRMS employee metadata for {cid}"))
+
+    # Notify employee
+    from app.core.deps import notify_user
+    if rec.get("employee_user_id"):
+        notify_user(
+            db,
+            rec["employee_user_id"],
+            "hrms_exit_completed",
+            f"Exit Formalities Completed — {rec.get('exit_code')}",
+            f"All clearances and FnF settlement are complete. Your Relieving & Experience Letter is now ready.",
+            "/exits",
+            send_email=True,
+            recipient_email=rec.get("employee_email"),
+        )
+
+    db.commit()
+    return ok(_enrich_exit(rec), f"Exit completed for {rec.get('employee_name')} and relieving letter issued.")
 

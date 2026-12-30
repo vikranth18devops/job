@@ -3,13 +3,16 @@ import { Navigate, Route, Routes, useLocation } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import {
   BarChart3, Briefcase, Building2, Calendar, ClipboardCheck, CreditCard, FilePlus2, FileText, Gift,
-  Globe, Kanban, KeyRound, LayoutDashboard, Plug, Search, Settings, ShieldCheck, SlidersHorizontal,
+  Globe, Kanban, KeyRound, Laptop, LayoutDashboard, LogOut, Plug, Search, Settings, ShieldCheck, SlidersHorizontal,
   UserCheck, Users, UsersRound,
 } from 'lucide-react';
 import { api, CompanyLogo, PortalShell, useAuth } from '@hiresphere/shared-ui';
 import { RecruiterConfigPage } from './pages/RecruiterConfigPage';
 import { FinancePortalPage } from './pages/FinancePortalPage';
 import { ConfigurationsPage } from './pages/ConfigurationsPage';
+import { EmployerReferralsPage } from './pages/EmployerReferralsPage';
+import { ExitFormalitiesPage } from './pages/ExitFormalitiesPage';
+import { DepartmentClearancePortalPage } from './pages/DepartmentClearancePortalPage';
 import { EmployerAuthPage } from './pages/EmployerAuthPage';
 import { EmployerDashboardPage } from './pages/EmployerDashboardPage';
 import { EmployerAnalyticsPage } from './pages/EmployerAnalyticsPage';
@@ -76,7 +79,13 @@ const ProtectedLayout: React.FC<{ children: React.ReactNode }> = ({ children }) 
   const isFinanceOnly =
     Boolean(roles.includes('finance_executive')) &&
     !roles.some((r: string) => ATS_ADMIN_ROLES.includes(r));
-  const isHrmsOnly = !isBgvOnly && !isFinanceOnly && !roles.some((r: string) => ATS_ADMIN_ROLES.includes(r));
+  const isItOnly =
+    Boolean(roles.includes('it_executive')) &&
+    !roles.some((r: string) => ATS_ADMIN_ROLES.includes(r));
+  const isAdminFacOnly =
+    Boolean(roles.includes('admin_executive')) &&
+    !roles.some((r: string) => ATS_ADMIN_ROLES.includes(r));
+  const isHrmsOnly = !isBgvOnly && !isFinanceOnly && !isItOnly && !isAdminFacOnly && !roles.some((r: string) => ATS_ADMIN_ROLES.includes(r));
   const isRecruiterOnly =
     Boolean(roles.includes('recruiter')) &&
     !roles.some((r: string) => ['employer_owner', 'employer_admin', 'hr_manager', 'ta_director', 'master_super_admin', 'platform_admin'].includes(r));
@@ -89,9 +98,19 @@ const ProtectedLayout: React.FC<{ children: React.ReactNode }> = ({ children }) 
     return <Navigate to="/bgv-control" replace />;
   }
 
-  // Finance Team gets a dedicated Finance & Payroll workspace ONLY (segregation of duties)
-  if (isFinanceOnly && location.pathname !== '/finance') {
+  // Finance Team gets a dedicated Finance & Payroll workspace + FnF Exit Clearances
+  if (isFinanceOnly && !['/finance', '/finance-exits'].includes(location.pathname)) {
     return <Navigate to="/finance" replace />;
+  }
+
+  // IT & Assets Team gets a dedicated IT & Assets Clearance portal ONLY
+  if (isItOnly && location.pathname !== '/it-assets') {
+    return <Navigate to="/it-assets" replace />;
+  }
+
+  // Admin & Facilities Team gets a dedicated Admin & Facilities Clearance portal ONLY
+  if (isAdminFacOnly && location.pathname !== '/facilities') {
+    return <Navigate to="/facilities" replace />;
   }
 
   // Employees only get access to the HRMS portal — block all ATS/Admin routes & menus
@@ -101,48 +120,62 @@ const ProtectedLayout: React.FC<{ children: React.ReactNode }> = ({ children }) 
 
   const navItems = isBgvOnly
     ? [
-        { to: '/bgv-control', label: 'BGV Control Tower', group: 'BGV Portal', icon: <ShieldCheck className="w-4 h-4" /> },
+        { to: '/bgv-control', label: 'BGV Control Tower', group: 'BGV Portal', icon: <span className="w-6 h-6 rounded-lg bg-cyan-500/15 text-cyan-600 flex items-center justify-center"><ShieldCheck className="w-3.5 h-3.5" /></span> },
       ]
     : isFinanceOnly
       ? [
-          { to: '/finance', label: 'Finance & Payroll', group: 'Finance Portal', icon: <CreditCard className="w-4 h-4" /> },
+          { to: '/finance', label: 'Finance & Payroll', group: 'Finance Portal', icon: <span className="w-6 h-6 rounded-lg bg-emerald-500/15 text-emerald-600 flex items-center justify-center"><CreditCard className="w-3.5 h-3.5" /></span> },
+          { to: '/finance-exits', label: 'FnF Exit Clearances', group: 'Finance Portal', icon: <span className="w-6 h-6 rounded-lg bg-teal-500/15 text-teal-600 flex items-center justify-center"><LogOut className="w-3.5 h-3.5" /></span> },
+        ]
+    : isItOnly
+      ? [
+          { to: '/it-assets', label: 'IT & Assets Clearance', group: 'IT Portal', icon: <span className="w-6 h-6 rounded-lg bg-sky-500/15 text-sky-600 flex items-center justify-center"><Laptop className="w-3.5 h-3.5" /></span> },
+        ]
+    : isAdminFacOnly
+      ? [
+          { to: '/facilities', label: 'Admin & Facilities', group: 'Facilities Portal', icon: <span className="w-6 h-6 rounded-lg bg-amber-500/15 text-amber-600 flex items-center justify-center"><KeyRound className="w-3.5 h-3.5" /></span> },
         ]
     : isHrmsOnly
       ? [
-          { to: '/hrms', label: 'HRMS', group: 'Employee Portal', icon: <ClipboardCheck className="w-4 h-4" /> },
+          { to: '/hrms', label: 'HRMS', group: 'Employee Portal', icon: <span className="w-6 h-6 rounded-lg bg-teal-500/15 text-teal-600 flex items-center justify-center"><ClipboardCheck className="w-3.5 h-3.5" /></span> },
         ]
       : [
-        { to: '/', label: 'Dashboard', group: 'Overview', icon: <LayoutDashboard className="w-4 h-4" /> },
-        { to: '/analytics', label: 'Analytics', group: 'Overview', icon: <BarChart3 className="w-4 h-4" /> },
-        { to: '/jobs', label: 'Jobs', group: 'Hiring', icon: <Briefcase className="w-4 h-4" /> },
-        { to: '/jobs/new', label: 'Create Job', group: 'Hiring', icon: <FilePlus2 className="w-4 h-4" /> },
-        { to: '/applications', label: 'Applications', group: 'Hiring', icon: <Users className="w-4 h-4" /> },
-        { to: '/pipeline', label: 'Pipeline Board', group: 'ATS Flow', icon: <Kanban className="w-4 h-4" /> },
-        { to: '/candidates', label: 'Candidate Search', group: 'ATS Flow', icon: <Search className="w-4 h-4" /> },
-        { to: '/screening', label: 'Screening & Interview', group: 'Evaluate', icon: <ClipboardCheck className="w-4 h-4" /> },
-        { to: '/lifecycle-bgv', label: 'Onboarding & Docs', group: 'Evaluate', icon: <UserCheck className="w-4 h-4" /> },
-        { to: '/bgv-control', label: 'BGV Control Tower', group: 'Evaluate', icon: <ShieldCheck className="w-4 h-4" /> },
-        { to: '/offers', label: 'Offers', group: 'Close', icon: <Gift className="w-4 h-4" /> },
-        { to: '/offer-templates', label: 'Templates', group: 'Close', icon: <FileText className="w-4 h-4" /> },
-        { to: '/onboarding', label: 'Onboarding', group: 'Close', icon: <UserCheck className="w-4 h-4" /> },
-        { to: '/licenses', label: 'Licenses', group: 'Workspace', icon: <KeyRound className="w-4 h-4" /> },
-        { to: '/billing', label: 'Billing', group: 'Workspace', icon: <CreditCard className="w-4 h-4" /> },
-        { to: '/company', label: 'Company Profile', group: 'Workspace', icon: <Building2 className="w-4 h-4" /> },
-        { to: '/team', label: 'Team Management', group: 'Workspace', icon: <Users className="w-4 h-4" /> },
-        { to: '/enterprise-hierarchy', label: 'Global Hierarchy', group: 'Workspace', icon: <Globe className="w-4 h-4" /> },
-        { to: '/department-teams', label: 'Departments & Access', group: 'Workspace', icon: <ShieldCheck className="w-4 h-4" /> },
-        { to: '/hrms', label: 'HRMS', group: 'Workspace', icon: <ClipboardCheck className="w-4 h-4" /> },
+        { to: '/', label: 'Dashboard', group: 'Overview', icon: <span className="w-6 h-6 rounded-lg bg-blue-500/15 text-blue-600 flex items-center justify-center"><LayoutDashboard className="w-3.5 h-3.5" /></span> },
+        { to: '/analytics', label: 'Analytics', group: 'Overview', icon: <span className="w-6 h-6 rounded-lg bg-sky-500/15 text-sky-600 flex items-center justify-center"><BarChart3 className="w-3.5 h-3.5" /></span> },
+        { to: '/jobs', label: 'Jobs', group: 'Hiring', icon: <span className="w-6 h-6 rounded-lg bg-orange-500/15 text-orange-600 flex items-center justify-center"><Briefcase className="w-3.5 h-3.5" /></span> },
+        { to: '/jobs/new', label: 'Create Job', group: 'Hiring', icon: <span className="w-6 h-6 rounded-lg bg-amber-500/15 text-amber-600 flex items-center justify-center"><FilePlus2 className="w-3.5 h-3.5" /></span> },
+        { to: '/applications', label: 'Applications', group: 'Hiring', icon: <span className="w-6 h-6 rounded-lg bg-indigo-500/15 text-indigo-600 flex items-center justify-center"><Users className="w-3.5 h-3.5" /></span> },
+        { to: '/referrals', label: 'Referral Applications', group: 'Hiring', icon: <span className="w-6 h-6 rounded-lg bg-pink-500/15 text-pink-600 flex items-center justify-center"><Gift className="w-3.5 h-3.5" /></span> },
+        { to: '/pipeline', label: 'Pipeline Board', group: 'ATS Flow', icon: <span className="w-6 h-6 rounded-lg bg-violet-500/15 text-violet-600 flex items-center justify-center"><Kanban className="w-3.5 h-3.5" /></span> },
+        { to: '/candidates', label: 'Candidate Search', group: 'ATS Flow', icon: <span className="w-6 h-6 rounded-lg bg-purple-500/15 text-purple-600 flex items-center justify-center"><Search className="w-3.5 h-3.5" /></span> },
+        { to: '/screening', label: 'Screening & Interview', group: 'Evaluate', icon: <span className="w-6 h-6 rounded-lg bg-teal-500/15 text-teal-600 flex items-center justify-center"><ClipboardCheck className="w-3.5 h-3.5" /></span> },
+        { to: '/lifecycle-bgv', label: 'Onboarding & Docs', group: 'Evaluate', icon: <span className="w-6 h-6 rounded-lg bg-emerald-500/15 text-emerald-600 flex items-center justify-center"><UserCheck className="w-3.5 h-3.5" /></span> },
+        { to: '/manual-onboard', label: '↳ Manual Onboard', group: 'Evaluate', icon: <span className="w-6 h-6 rounded-lg bg-green-500/15 text-green-600 flex items-center justify-center"><FilePlus2 className="w-3.5 h-3.5" /></span> },
+        { to: '/bgv-control', label: 'BGV Control Tower', group: 'Evaluate', icon: <span className="w-6 h-6 rounded-lg bg-cyan-500/15 text-cyan-600 flex items-center justify-center"><ShieldCheck className="w-3.5 h-3.5" /></span> },
+        { to: '/offers', label: 'Offers', group: 'Close', icon: <span className="w-6 h-6 rounded-lg bg-rose-500/15 text-rose-600 flex items-center justify-center"><Gift className="w-3.5 h-3.5" /></span> },
+        { to: '/offer-templates', label: 'Templates', group: 'Close', icon: <span className="w-6 h-6 rounded-lg bg-fuchsia-500/15 text-fuchsia-600 flex items-center justify-center"><FileText className="w-3.5 h-3.5" /></span> },
+        { to: '/onboarding', label: 'Onboarding', group: 'Close', icon: <span className="w-6 h-6 rounded-lg bg-emerald-500/15 text-emerald-700 flex items-center justify-center"><UserCheck className="w-3.5 h-3.5" /></span> },
+        { to: '/licenses', label: 'Licenses', group: 'Workspace', icon: <span className="w-6 h-6 rounded-lg bg-amber-500/15 text-amber-700 flex items-center justify-center"><KeyRound className="w-3.5 h-3.5" /></span> },
+        { to: '/billing', label: 'Billing', group: 'Workspace', icon: <span className="w-6 h-6 rounded-lg bg-lime-500/15 text-lime-700 flex items-center justify-center"><CreditCard className="w-3.5 h-3.5" /></span> },
+        { to: '/company', label: 'Company Profile', group: 'Workspace', icon: <span className="w-6 h-6 rounded-lg bg-slate-500/15 text-slate-700 flex items-center justify-center"><Building2 className="w-3.5 h-3.5" /></span> },
+        { to: '/team', label: 'Team Management', group: 'Workspace', icon: <span className="w-6 h-6 rounded-lg bg-blue-500/15 text-blue-700 flex items-center justify-center"><Users className="w-3.5 h-3.5" /></span> },
+        { to: '/enterprise-hierarchy', label: 'Global Hierarchy', group: 'Workspace', icon: <span className="w-6 h-6 rounded-lg bg-indigo-500/15 text-indigo-700 flex items-center justify-center"><Globe className="w-3.5 h-3.5" /></span> },
+        { to: '/department-teams', label: 'Departments & Access', group: 'Workspace', icon: <span className="w-6 h-6 rounded-lg bg-cyan-500/15 text-cyan-700 flex items-center justify-center"><ShieldCheck className="w-3.5 h-3.5" /></span> },
+        { to: '/hrms', label: 'HRMS', group: 'Workspace', icon: <span className="w-6 h-6 rounded-lg bg-teal-500/15 text-teal-700 flex items-center justify-center"><ClipboardCheck className="w-3.5 h-3.5" /></span> },
+        { to: '/exits', label: 'Exit Formalities', group: 'Workspace', icon: <span className="w-6 h-6 rounded-lg bg-rose-500/15 text-rose-600 flex items-center justify-center"><LogOut className="w-3.5 h-3.5" /></span> },
+        { to: '/it-assets', label: 'IT & Assets', group: 'Workspace', icon: <span className="w-6 h-6 rounded-lg bg-sky-500/15 text-sky-600 flex items-center justify-center"><Laptop className="w-3.5 h-3.5" /></span> },
+        { to: '/facilities', label: 'Admin & Facilities', group: 'Workspace', icon: <span className="w-6 h-6 rounded-lg bg-amber-500/15 text-amber-600 flex items-center justify-center"><KeyRound className="w-3.5 h-3.5" /></span> },
         ...(canViewFinance
-          ? [{ to: '/finance', label: 'Finance & Payroll', group: 'Workspace', icon: <CreditCard className="w-4 h-4" /> }]
+          ? [{ to: '/finance', label: 'Finance & Payroll', group: 'Workspace', icon: <span className="w-6 h-6 rounded-lg bg-emerald-500/15 text-emerald-700 flex items-center justify-center"><CreditCard className="w-3.5 h-3.5" /></span> }]
           : []),
-        { to: '/integrations', label: 'Integrations', group: 'Workspace', icon: <Plug className="w-4 h-4" /> },
+        { to: '/integrations', label: 'Integrations', group: 'Workspace', icon: <span className="w-6 h-6 rounded-lg bg-purple-500/15 text-purple-700 flex items-center justify-center"><Plug className="w-3.5 h-3.5" /></span> },
         ...(canConfigureRecruiter
-          ? [{ to: '/recruiter-config', label: 'Recruiter Config', group: 'Workspace', icon: <SlidersHorizontal className="w-4 h-4" /> }]
+          ? [{ to: '/recruiter-config', label: 'Recruiter Config', group: 'Workspace', icon: <span className="w-6 h-6 rounded-lg bg-orange-500/15 text-orange-700 flex items-center justify-center"><SlidersHorizontal className="w-3.5 h-3.5" /></span> }]
           : []),
         ...(canViewFinance
-          ? [{ to: '/configurations', label: 'Configurations', group: 'Workspace', icon: <ShieldCheck className="w-4 h-4" /> }]
+          ? [{ to: '/configurations', label: 'Configurations', group: 'Workspace', icon: <span className="w-6 h-6 rounded-lg bg-rose-500/15 text-rose-700 flex items-center justify-center"><ShieldCheck className="w-3.5 h-3.5" /></span> }]
           : []),
-        { to: '/settings', label: 'Settings', group: 'Workspace', icon: <Settings className="w-4 h-4" /> },
+        { to: '/settings', label: 'Settings', group: 'Workspace', icon: <span className="w-6 h-6 rounded-lg bg-slate-500/15 text-slate-600 flex items-center justify-center"><Settings className="w-3.5 h-3.5" /></span> },
       ];
 
   const finalNavItems = isRecruiterOnly && recModules
@@ -167,11 +200,14 @@ export default function App() {
   return (
     <Routes>
       <Route path="/login" element={<EmployerAuthPage />} />
+      <Route path="/c/:slug" element={<EmployerAuthPage />} />
+      <Route path="/c/:slug/login" element={<EmployerAuthPage />} />
       <Route path="/" element={<ProtectedLayout><EmployerDashboardPage /></ProtectedLayout>} />
       <Route path="/company" element={<ProtectedLayout><CompanyProfilePage /></ProtectedLayout>} />
       <Route path="/jobs" element={<ProtectedLayout><EmployerJobsPage /></ProtectedLayout>} />
       <Route path="/jobs/new" element={<ProtectedLayout><CreateJobPage /></ProtectedLayout>} />
       <Route path="/applications" element={<ProtectedLayout><EmployerApplicationsPage /></ProtectedLayout>} />
+      <Route path="/referrals" element={<ProtectedLayout><EmployerReferralsPage /></ProtectedLayout>} />
       <Route path="/candidates" element={<ProtectedLayout><CandidateSearchPage /></ProtectedLayout>} />
       <Route path="/crm" element={<ProtectedLayout><TalentCRMPage /></ProtectedLayout>} />
       <Route path="/pipeline" element={<ProtectedLayout><PipelineKanbanPage /></ProtectedLayout>} />
@@ -182,11 +218,16 @@ export default function App() {
       <Route path="/offer-templates" element={<ProtectedLayout><OfferTemplatesPage /></ProtectedLayout>} />
       <Route path="/onboarding" element={<ProtectedLayout><OffersAndOnboardingPage mode="onboarding" /></ProtectedLayout>} />
       <Route path="/lifecycle-bgv" element={<ProtectedLayout><LifecycleBgvPage mode="onboarding" /></ProtectedLayout>} />
+      <Route path="/manual-onboard" element={<ProtectedLayout><LifecycleBgvPage mode="onboarding" initialManualOnboard /></ProtectedLayout>} />
       <Route path="/bgv-control" element={<ProtectedLayout><LifecycleBgvPage mode="bgv" /></ProtectedLayout>} />
       <Route path="/team" element={<ProtectedLayout><TeamManagementPage /></ProtectedLayout>} />
       <Route path="/enterprise-hierarchy" element={<ProtectedLayout><EnterpriseHierarchyPage /></ProtectedLayout>} />
       <Route path="/department-teams" element={<ProtectedLayout><DepartmentAccessPage /></ProtectedLayout>} />
       <Route path="/hrms" element={<ProtectedLayout><HrmsPage /></ProtectedLayout>} />
+      <Route path="/exits" element={<ProtectedLayout><ExitFormalitiesPage /></ProtectedLayout>} />
+      <Route path="/it-assets" element={<ProtectedLayout><DepartmentClearancePortalPage mode="it" /></ProtectedLayout>} />
+      <Route path="/facilities" element={<ProtectedLayout><DepartmentClearancePortalPage mode="facilities" /></ProtectedLayout>} />
+      <Route path="/finance-exits" element={<ProtectedLayout><DepartmentClearancePortalPage mode="finance" /></ProtectedLayout>} />
       <Route path="/analytics" element={<ProtectedLayout><EmployerAnalyticsPage /></ProtectedLayout>} />
       <Route path="/licenses" element={<ProtectedLayout><EmployerLicensesPage /></ProtectedLayout>} />
       <Route path="/billing" element={<ProtectedLayout><EmployerBillingPage /></ProtectedLayout>} />

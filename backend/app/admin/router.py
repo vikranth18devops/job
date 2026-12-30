@@ -7,7 +7,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Optional
 
 from fastapi import APIRouter, Depends
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
 from app.core.company_code import generate_unique_company_code
@@ -535,11 +535,32 @@ def admin_employers(auth: AuthContext = Depends(require_permission("admin:employ
         owner = db.query(User).filter_by(id=c.owner_user_id).first() if c.owner_user_id else None
         lics = db.query(License).filter_by(company_id=c.id).order_by(License.created_at.desc()).all()
         active_lic = next((l for l in lics if l.status == "active"), None)
+        ps_act = db.query(PlatformSetting).filter_by(key="company_license_activated").first()
+        act_map = (ps_act.value_json or {}) if ps_act and isinstance(ps_act.value_json, dict) else {}
+        ps_pend = db.query(PlatformSetting).filter_by(key="company_license_pending").first()
+        pend_map = (ps_pend.value_json or {}) if ps_pend and isinstance(ps_pend.value_json, dict) else {}
+        raw_key = active_lic.license_key if active_lic else ""
+        masked_key = f"{raw_key[:3]}{'•' * max(6, len(raw_key) - 3)}" if raw_key else ""
+        act_info = act_map.get(c.id) or {}
+        ps_pay = db.query(PlatformSetting).filter_by(key="company_onboarding_payments").first()
+        pay_map = (ps_pay.value_json or {}) if ps_pay and isinstance(ps_pay.value_json, dict) else {}
+        pay_info = pay_map.get(c.id) or {}
         items.append({
             "id": c.id,
             "company_code": c.company_code,
             "name": c.name,
             "slug": c.slug,
+            "ats_url": f"http://127.0.0.1:5194/c/{c.slug}",
+            "hrms_url": f"http://127.0.0.1:5196/c/{c.slug}",
+            "payment_status": pay_info.get("status") or ("confirmed" if active_lic else "awaiting_payment"),
+            "payment_reference": pay_info.get("payment_reference") or "",
+            "payment_confirmed_at": pay_info.get("confirmed_at"),
+            "license_activated": c.id in act_map,
+            "license_pending": c.id in pend_map,
+            "license_activated_at": act_info.get("activated_at"),
+            "active_license_key_masked": masked_key,
+            "active_license_key_full": raw_key,
+            "active_license_expires_at": active_lic.expires_at.isoformat() if (active_lic and active_lic.expires_at) else None,
             "industry": c.industry,
             "company_size": c.company_size,
             "city": c.city,
@@ -760,6 +781,8 @@ def admin_company_detail(company_id: str, auth: AuthContext = Depends(require_pe
     return ok({
         "company": {
             "id": c.id, "company_code": c.company_code, "name": c.name, "slug": c.slug,
+            "ats_url": f"http://127.0.0.1:5194/c/{c.slug}",
+            "hrms_url": f"http://127.0.0.1:5196/c/{c.slug}",
             "industry": c.industry, "company_size": c.company_size, "founded_year": c.founded_year,
             "website": c.website, "email": c.email, "phone": c.phone,
             "logo_url": c.logo_url, "cover_url": c.cover_url, "brand_color": c.brand_color or "#0095EB",
@@ -919,6 +942,39 @@ def admin_delete_company(
             .filter(AuthSession.user_id.in_(member_uids), AuthSession.is_revoked.is_(False))
             .update({"is_revoked": True}, synchronize_session=False)
         )
+        # Release emails of users who only belonged to this deleted company so they can be re-onboarded
+        for uid in set(member_uids):
+            other_active = (
+                db.query(CompanyMember)
+                .join(Company, Company.id == CompanyMember.company_id)
+                .filter(CompanyMember.user_id == uid, Company.id != c.id, Company.is_deleted.is_(False))
+                .first()
+            )
+            if not other_active:
+                u_obj = db.query(User).filter_by(id=uid).first()
+                if u_obj and u_obj.user_type != "admin":
+                    u_obj.is_deleted = True
+                    u_obj.is_active = False
+                    u_obj.mobile = None
+                    if not u_obj.email.startswith("deleted+"):
+                        u_obj.email = f"deleted+{u_obj.id[:8]}+{u_obj.email}"[:190]
+
+    # Release slug & company_code so the same company can be re-onboarded cleanly
+    suffix = c.id[:6]
+    if c.slug and f"-del-{suffix}" not in c.slug:
+        c.slug = f"{c.slug[:80]}-del-{suffix}"
+    if c.company_code and f"D{suffix[:3]}" not in c.company_code:
+        c.company_code = f"{c.company_code[:6]}D{suffix[:3].upper()}"
+
+    # Clear payment/license pending/activated maps for deleted company
+    from sqlalchemy.orm.attributes import flag_modified
+    for pkey in ("company_onboarding_payments", "company_license_pending", "company_license_activated"):
+        ps = db.query(PlatformSetting).filter_by(key=pkey).first()
+        if ps and isinstance(ps.value_json, dict) and c.id in ps.value_json:
+            mp = dict(ps.value_json)
+            mp.pop(c.id, None)
+            ps.value_json = mp
+            flag_modified(ps, "value_json")
     log_audit(
         db, "admin.company.deleted", "company", c.id, auth=auth, company_id=c.id,
         new_value={"name": c.name, "licenses_revoked": revoked_lics, "sessions_revoked": revoked_sessions},
@@ -1054,6 +1110,9 @@ def admin_get_company_credentials(
             "id": company.id,
             "name": company.name,
             "company_code": company.company_code,
+            "slug": company.slug,
+            "ats_url": f"http://127.0.0.1:5194/c/{company.slug}",
+            "hrms_url": f"http://127.0.0.1:5196/c/{company.slug}",
             "logo_url": company.logo_url,
             "brand_color": company.brand_color,
         },
@@ -1285,8 +1344,40 @@ def admin_onboard_company(
     """Master Super Admin one-step company + owner + optional license onboarding."""
     from datetime import timedelta
     email = payload.owner_email.strip().lower()
-    if db.query(User).filter_by(email=email).first():
-        raise AppError("An account with this owner email already exists", 409, "EMAIL_EXISTS")
+    existing_owner = db.query(User).filter_by(email=email).first()
+    if existing_owner:
+        active_company_member = (
+            db.query(CompanyMember)
+            .join(Company, Company.id == CompanyMember.company_id)
+            .filter(CompanyMember.user_id == existing_owner.id, Company.is_deleted.is_(False))
+            .first()
+        )
+        if existing_owner.is_deleted or (existing_owner.user_type == "employer" and not active_company_member):
+            existing_owner.is_deleted = True
+            existing_owner.is_active = False
+            existing_owner.mobile = None
+            if not existing_owner.email.startswith("deleted+"):
+                existing_owner.email = f"deleted+{existing_owner.id[:8]}+{existing_owner.email}"[:190]
+            db.flush()
+        else:
+            raise AppError("An account with this owner email already exists", 409, "EMAIL_EXISTS")
+
+    # Also release stale deleted owner mobile numbers so re-onboarding works with the same mobile
+    if payload.owner_mobile and payload.owner_mobile.strip():
+        mob_clean = payload.owner_mobile.strip()
+        existing_mob = db.query(User).filter_by(mobile=mob_clean).first()
+        if existing_mob:
+            active_mob_member = (
+                db.query(CompanyMember)
+                .join(Company, Company.id == CompanyMember.company_id)
+                .filter(CompanyMember.user_id == existing_mob.id, Company.is_deleted.is_(False))
+                .first()
+            )
+            if existing_mob.is_deleted or (existing_mob.user_type == "employer" and not active_mob_member):
+                existing_mob.mobile = None
+                db.flush()
+            else:
+                raise AppError("An account with this owner mobile number already exists", 409, "MOBILE_EXISTS")
     if len(payload.owner_password) < 8:
         raise AppError("Owner password must be at least 8 characters", 400, "WEAK_PASSWORD")
 
@@ -1315,10 +1406,15 @@ def admin_onboard_company(
     else:
         final_company_code = generate_unique_company_code(db, payload.company_name)
 
-    base_slug = "".join(ch if ch.isalnum() else "-" for ch in payload.company_name.lower()).strip("-")
+    base_slug = re.sub(r"[^a-z0-9]+", "-", (payload.company_name or "company").lower()).strip("-")[:64] or "company"
+    clean_slug = base_slug
+    idx_slug = 2
+    while db.query(Company).filter_by(slug=clean_slug).first() is not None:
+        clean_slug = f"{base_slug}-{idx_slug}"
+        idx_slug += 1
     company = Company(
         name=payload.company_name.strip(),
-        slug=f"{base_slug[:80]}-{new_uuid()[:6]}",
+        slug=clean_slug,
         company_code=final_company_code,
         owner_user_id=owner.id,
         industry=payload.industry,
@@ -1375,40 +1471,273 @@ def admin_onboard_company(
         ))
     db.add(ConsentRecord(user_id=owner.id, consent_type="terms", version="1.0", granted=True))
 
-    license_key = None
-    if payload.issue_license:
-        lic = License(
-            license_key=generate_license_key("company"),
-            license_type="company",
-            tier=payload.license_tier,
-            plan_name=payload.license_tier.replace("_", " ").title() + " License",
-            company_id=company.id,
-            status="active",
-            max_recruiter_seats=payload.max_recruiter_seats,
-            max_active_jobs=payload.max_active_jobs,
-            max_candidate_views=-1 if payload.license_tier == "company_enterprise" else 1500,
-            billing_cycle="annual",
-            issued_at=now,
-            valid_from=now,
-            expires_at=now + timedelta(days=payload.validity_days),
-            issued_by_id=auth.user.id,
-            notes=payload.license_notes or "Auto-issued during Master Admin onboarding",
-        )
-        db.add(lic)
-        db.flush()
-        db.add(LicenseAuditEvent(license_id=lic.id, event_type="issued", actor_user_id=auth.user.id, details={"onboarded": True}))
-        license_key = lic.license_key
+    # Enforce Payment-First Gate: NO license issued & company stays pending until Master Admin confirms payment
+    company.verification_status = "pending"
+    company.verified_at = None
+    company.verified_by_id = None
 
-    log_audit(db, "admin.company.onboarded", "company", company.id, auth=auth, company_id=company.id, new_value={"company": company.name, "owner_email": email, "license_key": license_key})
+    plan_tier = payload.license_tier or "company_growth"
+    plan_label = plan_tier.replace("company_", "").title() + " Company License"
+    default_amount = 149999 if plan_tier == "company_enterprise" else (24999 if plan_tier == "company_starter" else 59999)
+
+    ps_pay = db.query(PlatformSetting).filter_by(key="company_onboarding_payments").first()
+    pay_map = dict(ps_pay.value_json or {}) if ps_pay and isinstance(ps_pay.value_json, dict) else {}
+    pay_map[company.id] = {
+        "status": "awaiting_payment",
+        "tier": plan_tier,
+        "plan_name": plan_label,
+        "amount_inr": default_amount,
+        "validity_days": int(payload.validity_days or 365),
+        "payment_reference": "",
+        "confirmed_at": None,
+        "confirmed_by": "",
+        "created_at": datetime.now(timezone.utc).isoformat(),
+    }
+    from sqlalchemy.orm.attributes import flag_modified
+    if ps_pay:
+        ps_pay.value_json = pay_map
+        flag_modified(ps_pay, "value_json")
+    else:
+        db.add(PlatformSetting(
+            key="company_onboarding_payments",
+            category="billing",
+            value_json=pay_map,
+            description="Employer onboarding payment confirmation gate before license generation",
+        ))
+
+    license_key = None
+    log_audit(db, "admin.company.onboarded_awaiting_payment", "company", company.id, auth=auth, company_id=company.id, new_value={"company": company.name, "owner_email": email, "payment_status": "awaiting_payment"})
     db.commit()
     return ok({
         "company_id": company.id,
         "company_code": company.company_code,
         "company_name": company.name,
+        "slug": company.slug,
+        "ats_url": f"http://127.0.0.1:5194/c/{company.slug}",
+        "hrms_url": f"http://127.0.0.1:5196/c/{company.slug}",
         "owner_email": owner.email,
         "verification_status": company.verification_status,
+        "payment_status": "awaiting_payment",
+        "license_key": None,
+    }, f"{company.name} onboarded! Confirm payment in Employers Queue to generate the License Key and send the Welcome & Tutorials email.")
+
+
+class ConfirmPaymentIssueLicenseIn(BaseModel):
+    payment_reference: str = Field(..., min_length=3, max_length=120)
+    amount_inr: int = Field(default=59999, ge=0)
+    tier: str = Field(default="company_growth")
+    plan_name: str = Field(default="Growth Company License")
+    validity_days: int = Field(default=365, ge=30, le=1825)
+    max_recruiter_seats: int = Field(default=10, ge=-1)
+    max_active_jobs: int = Field(default=30, ge=-1)
+
+
+@router.post("/employers/{company_id}/confirm-payment-and-issue-license")
+def admin_confirm_payment_and_issue_license(
+    company_id: str,
+    payload: ConfirmPaymentIssueLicenseIn,
+    auth: AuthContext = Depends(require_master_super_admin),
+    db: Session = Depends(get_db),
+):
+    """Master Admin confirms payment received -> generates License Key -> sends full Welcome & Module Tutorials email."""
+    import secrets
+    from sqlalchemy.orm.attributes import flag_modified
+    from app.core.deps import notify_user
+
+    company = db.query(Company).filter_by(id=company_id).first()
+    if not company:
+        raise AppError("Company not found", 404, "NOT_FOUND")
+    owner = db.query(User).filter_by(id=company.owner_user_id).first() if company.owner_user_id else None
+    if not owner:
+        raise AppError("Company owner account not found", 404, "OWNER_NOT_FOUND")
+
+    now = datetime.now(timezone.utc)
+    now_iso = now.isoformat()
+    license_key = f"HS-LIC-{secrets.token_hex(2).upper()}-{secrets.token_hex(2).upper()}"
+
+    lic = License(
+        license_key=license_key,
+        license_type="company",
+        tier=payload.tier,
+        plan_name=payload.plan_name,
+        company_id=company.id,
+        issued_by_id=auth.user.id,
+        max_recruiter_seats=payload.max_recruiter_seats,
+        max_active_jobs=payload.max_active_jobs,
+        price_inr=payload.amount_inr,
+        status="active",
+        issued_at=now,
+        valid_from=now,
+        expires_at=now + timedelta(days=payload.validity_days),
+        billing_cycle="annual",
+        max_candidate_views=-1 if payload.tier == "company_enterprise" else 1500,
+        notes=f"Issued after payment confirmation (Ref: {payload.payment_reference.strip()})",
+    )
+    db.add(lic)
+    db.flush()
+    db.add(LicenseAuditEvent(
+        license_id=lic.id,
+        event_type="issued_after_payment",
+        actor_user_id=auth.user.id,
+        details={"payment_reference": payload.payment_reference.strip(), "amount_inr": payload.amount_inr},
+    ))
+
+    # Mark company verified
+    company.verification_status = "verified"
+    company.verified_at = now
+    company.verified_by_id = auth.user.id
+
+    # Mark payment confirmed
+    ps_pay = db.query(PlatformSetting).filter_by(key="company_onboarding_payments").first()
+    pay_map = dict(ps_pay.value_json or {}) if ps_pay and isinstance(ps_pay.value_json, dict) else {}
+    pay_map[company.id] = {
+        "status": "confirmed",
+        "tier": payload.tier,
+        "plan_name": payload.plan_name,
+        "amount_inr": payload.amount_inr,
+        "validity_days": payload.validity_days,
+        "payment_reference": payload.payment_reference.strip(),
+        "confirmed_at": now_iso,
+        "confirmed_by": auth.user.full_name,
         "license_key": license_key,
-    }, f"{company.name} onboarded successfully!")
+    }
+    if ps_pay:
+        ps_pay.value_json = pay_map
+        flag_modified(ps_pay, "value_json")
+    else:
+        db.add(PlatformSetting(key="company_onboarding_payments", category="billing", value_json=pay_map, description="Employer onboarding payment confirmation gate"))
+
+    # Require first-login activation with this license key
+    ps_pend = db.query(PlatformSetting).filter_by(key="company_license_pending").first()
+    pend_map = dict(ps_pend.value_json or {}) if ps_pend and isinstance(ps_pend.value_json, dict) else {}
+    pend_map[company.id] = {
+        "expected_license_key": license_key,
+        "company_name": company.name,
+        "owner_email": owner.email,
+        "created_at": now_iso,
+    }
+    if ps_pend:
+        ps_pend.value_json = pend_map
+        flag_modified(ps_pend, "value_json")
+    else:
+        db.add(PlatformSetting(key="company_license_pending", category="licensing", value_json=pend_map, description="Newly onboarded companies awaiting first-login license key activation"))
+
+    ats_url = f"http://127.0.0.1:5194/c/{company.slug}"
+    hrms_url = f"http://127.0.0.1:5196/c/{company.slug}"
+
+    # Build complete Welcome + Login + Features + Module Tutorials email
+    welcome_body = (
+        f"Welcome to HireSphere Enterprise, {company.name}!\n\n"
+        f"Your payment (Ref: {payload.payment_reference.strip()} · ₹{payload.amount_inr:,}) has been confirmed by Master Admin.\n"
+        f"Your workspace is now VERIFIED and ready for activation.\n\n"
+        f"=== LOGIN & ACTIVATION DETAILS ===\n"
+        f"• Dedicated ATS Portal: {ats_url}\n"
+        f"• Dedicated Employee HRMS Portal: {hrms_url}\n"
+        f"• Owner Email: {owner.email}\n"
+        f"• One-Time License Key (required on 1st login): {license_key}\n"
+        f"• Plan: {payload.plan_name} (Valid {payload.validity_days} days)\n\n"
+        f"=== MODULE TUTORIALS & QUICK START ===\n"
+        f"1. Jobs & Requisitions (/jobs/new): Post roles with No. of Openings, Job Level, Skills & Certifications.\n"
+        f"2. Screening & Zoom Interviews (/screening): Screen candidates, schedule L1/L2/HR Zoom rounds & record feedback.\n"
+        f"3. Referral Applications (/referrals): Receive external referrals from HRMS synced bidirectionally with Screening.\n"
+        f"4. Onboarding & BGV (/lifecycle-bgv, /bgv-control): Issue 12-page MNC offers, collect locked documents & run BGV.\n"
+        f"5. Manual Employee Onboard (/manual-onboard): Directly add Main Org or Client Org deployed employees.\n"
+        f"6. Exit Formalities (/exits): 2-stage resignation (Manager -> HR) with sequential team clearances:\n"
+        f"   #1 Manager/KT -> #2 IT & Assets (/it-assets) -> #3 Admin & Facilities (/facilities) -> #4 HR -> #5 Finance (/finance-exits).\n"
+        f"7. Employee HRMS ({hrms_url}): Attendance, Leaves, Timesheets, Bank/PF Setup, Payslips, Job Requisitions, Referrals & Exits.\n"
+    )
+
+    notify_user(
+        db,
+        owner.id,
+        "employer_payment_confirmed_welcome",
+        f"Payment Confirmed & License Ready — {company.name}",
+        welcome_body,
+        "/company",
+        send_email=True,
+        recipient_email=owner.email,
+    )
+
+    log_audit(db, "admin.payment.confirmed_license_issued", "company", company.id, auth=auth, company_id=company.id, new_value={"payment_reference": payload.payment_reference.strip(), "amount_inr": payload.amount_inr, "license_prefix": license_key[:3]})
+    db.commit()
+    return ok({
+        "company_id": company.id,
+        "license_key": license_key,
+        "license_key_masked": f"{license_key[:3]}{'•' * max(6, len(license_key) - 3)}",
+        "payment_status": "confirmed",
+        "ats_url": ats_url,
+        "hrms_url": hrms_url,
+        "email_sent_to": owner.email,
+    }, f"Payment confirmed! License issued & Welcome + Tutorials email sent to {owner.email}.")
+
+
+@router.post("/employers/{company_id}/license/regenerate")
+def admin_regenerate_company_license(
+    company_id: str,
+    auth: AuthContext = Depends(require_master_super_admin),
+    db: Session = Depends(get_db),
+):
+    """Regenerate a company's active license key and require first-time activation on next owner login."""
+    import secrets
+    from sqlalchemy.orm.attributes import flag_modified
+
+    company = db.query(Company).filter_by(id=company_id).first()
+    if not company:
+        raise AppError("Company not found", 404, "NOT_FOUND")
+
+    active_lic = (
+        db.query(License)
+        .filter(License.company_id == company_id, License.status == "active")
+        .order_by(License.created_at.desc())
+        .first()
+    )
+    if not active_lic:
+        raise AppError("No active license found for this company.", 404, "LICENSE_NOT_FOUND")
+
+    new_key = f"HS-LIC-{secrets.token_hex(2).upper()}-{secrets.token_hex(2).upper()}"
+    old_key = active_lic.license_key
+    active_lic.license_key = new_key
+    db.add(LicenseAuditEvent(
+        license_id=active_lic.id,
+        event_type="regenerated",
+        actor_user_id=auth.user.id,
+        details={"previous_prefix": (old_key or "")[:3], "new_prefix": new_key[:3]},
+    ))
+
+    # Clear activated status and re-arm pending activation for next login
+    ps_act = db.query(PlatformSetting).filter_by(key="company_license_activated").first()
+    if ps_act and isinstance(ps_act.value_json, dict):
+        act_map = dict(ps_act.value_json)
+        act_map.pop(company_id, None)
+        ps_act.value_json = act_map
+        flag_modified(ps_act, "value_json")
+
+    ps_pend = db.query(PlatformSetting).filter_by(key="company_license_pending").first()
+    pend_map = dict(ps_pend.value_json or {}) if ps_pend and isinstance(ps_pend.value_json, dict) else {}
+    pend_map[company_id] = {
+        "expected_license_key": new_key,
+        "company_name": company.name,
+        "created_at": datetime.now(timezone.utc).isoformat(),
+    }
+    if ps_pend:
+        ps_pend.value_json = pend_map
+        flag_modified(ps_pend, "value_json")
+    else:
+        db.add(PlatformSetting(
+            key="company_license_pending",
+            category="licensing",
+            value_json=pend_map,
+            description="Newly onboarded companies awaiting first-login license key activation",
+        ))
+
+    log_audit(db, "admin.license.regenerated", "company", company.id, auth=auth, company_id=company.id, new_value={"company": company.name, "new_prefix": new_key[:3]})
+    db.commit()
+    masked = f"{new_key[:3]}{'•' * max(6, len(new_key) - 3)}"
+    return ok({
+        "company_id": company.id,
+        "license_key": new_key,
+        "license_key_masked": masked,
+    }, f"License key regenerated for {company.name}. Employer must activate with the new key on next login.")
 
 
 @router.post("/employers/{company_id}/verify")

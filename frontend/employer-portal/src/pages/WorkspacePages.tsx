@@ -379,7 +379,38 @@ export const CompanyProfilePage: React.FC = () => {
               <Input label="Founded Year" type="number" placeholder="2019" value={form.founded_year ?? ''} onChange={(e) => setForm({ ...form, founded_year: e.target.value })} />
               <Input label="Website" placeholder="https://company.in" value={form.website || ''} onChange={(e) => setForm({ ...form, website: e.target.value })} />
               <Input label="Tagline" placeholder="Short elevator pitch..." value={form.tagline || ''} onChange={(e) => setForm({ ...form, tagline: e.target.value })} />
-              <Input label="Logo URL (optional)" placeholder="https://.../logo.png" value={form.logo_url || ''} onChange={(e) => setForm({ ...form, logo_url: e.target.value })} />
+              <div className="space-y-1.5">
+                <span className="block text-xs font-semibold" style={{ color: 'var(--hs-ink)' }}>Company Logo (optional)</span>
+                <div className="flex items-center gap-2.5">
+                  {form.logo_url && (
+                    <img src={form.logo_url} alt="Logo preview" className="w-10 h-10 rounded-xl object-cover border shrink-0 bg-white" style={{ borderColor: 'var(--hs-border)' }} />
+                  )}
+                  <label className="flex-1 cursor-pointer px-3 py-2 rounded-xl border border-dashed border-slate-300 hover:border-teal-500 text-xs font-bold text-slate-700 text-center transition">
+                    {form.logo_url ? 'Change Logo File' : 'Upload Logo (PNG / JPG / SVG)'}
+                    <input
+                      type="file"
+                      accept="image/png,image/jpeg,image/webp,image/svg+xml"
+                      className="hidden"
+                      onChange={(e) => {
+                        const file = e.target.files?.[0];
+                        if (!file) return;
+                        if (file.size > 2 * 1024 * 1024) {
+                          toast('Logo image must be under 2 MB.', 'error');
+                          return;
+                        }
+                        const reader = new FileReader();
+                        reader.onload = () => setForm((prev: any) => ({ ...prev, logo_url: String(reader.result || '') }));
+                        reader.readAsDataURL(file);
+                      }}
+                    />
+                  </label>
+                  {form.logo_url && (
+                    <button type="button" onClick={() => setForm({ ...form, logo_url: '' })} className="px-2.5 py-2 rounded-xl bg-rose-50 text-rose-700 border border-rose-200 text-xs font-bold">
+                      Remove
+                    </button>
+                  )}
+                </div>
+              </div>
             </div>
             <Input label="Registered Street Address" placeholder="Building, floor, street, postal code" value={form.address || ''} onChange={(e) => setForm({ ...form, address: e.target.value })} />
             <Textarea label="About Company" rows={4} value={form.description || ''} onChange={(e) => setForm({ ...form, description: e.target.value })} />
