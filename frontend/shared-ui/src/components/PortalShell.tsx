@@ -507,7 +507,7 @@ export const PortalShell: React.FC<{
           </div>
         </header>
 
-        <main className="flex-1 px-4 sm:px-6 lg:px-8 py-6 max-w-[1440px] w-full mx-auto">{children}</main>
+        <main className="flex-1 px-3 py-4 sm:px-6 lg:px-8 sm:py-6 max-w-[1440px] w-full min-w-0 mx-auto overflow-x-clip">{children}</main>
 
         <AppFooter portalLabel={portalLabel} variant="compact" quickLinks={footerQuickLinks} />
 
@@ -554,7 +554,7 @@ export const PortalShell: React.FC<{
         <aside
           className={cn(
             'fixed lg:sticky top-0 left-0 z-40 h-screen shrink-0 flex flex-col border-r transition-all duration-200 no-print',
-            isRail ? 'w-[76px]' : 'w-[260px]',
+            isRail ? 'w-[76px]' : 'w-[260px] max-w-[85vw]',
             menuOpen ? 'translate-x-0' : '-translate-x-full lg:translate-x-0'
           )}
           style={{ backgroundColor: 'var(--hs-surface-solid)', borderColor: 'var(--hs-border)' }}
@@ -681,12 +681,12 @@ export const PortalShell: React.FC<{
           })()}
         </aside>
 
-        <div className="flex-1 flex flex-col min-w-0">
+        <div className="flex-1 flex flex-col min-w-0 max-w-full overflow-x-clip">
           <header
-            className="sticky top-0 z-20 h-16 px-4 sm:px-6 flex items-center justify-between gap-4 border-b backdrop-blur-md no-print"
+            className="sticky top-0 z-20 h-16 px-3 sm:px-6 flex items-center justify-between gap-2 sm:gap-4 border-b backdrop-blur-md no-print min-w-0"
             style={{ backgroundColor: 'color-mix(in srgb, var(--hs-surface) 92%, transparent)', borderColor: 'var(--hs-border)' }}
           >
-            <div className="flex items-center gap-3 flex-1">
+            <div className="flex items-center gap-2 sm:gap-3 flex-1 min-w-0">
               <button className="lg:hidden p-2 rounded-xl border" style={{ borderColor: 'var(--hs-border)' }} onClick={() => setMenuOpen(true)}>
                 <Menu className="w-4 h-4" />
               </button>
@@ -706,7 +706,7 @@ export const PortalShell: React.FC<{
             {actionControls}
           </header>
 
-          <main className="flex-1 p-4 sm:p-6 lg:p-8 max-w-[1440px] w-full mx-auto">{children}</main>
+          <main className="flex-1 px-3 py-4 sm:p-6 lg:p-8 max-w-[1440px] w-full min-w-0 mx-auto overflow-x-clip">{children}</main>
 
           <AppFooter portalLabel={portalLabel} variant="compact" quickLinks={footerQuickLinks} />
         </div>

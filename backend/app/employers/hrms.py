@@ -3319,6 +3319,25 @@ def manual_onboard_employee(
 
     cid = _require_company_id(auth)
     company = db.query(Company).filter_by(id=cid).first()
+
+    # Enforce plan-based HRMS employee limit (Starter: 20, Growth: 100, Enterprise: Unlimited)
+    from app.licensing.router import get_company_employee_limit
+    emp_lim = get_company_employee_limit(db, cid)
+    max_emp = emp_lim["max_employees"]
+    if max_emp != -1:
+        active_emp_count = (
+            db.query(CompanyMember)
+            .filter(CompanyMember.company_id == cid, CompanyMember.status != "inactive")
+            .count()
+        )
+        if active_emp_count >= max_emp:
+            next_plan = emp_lim["next_plan"] or "Enterprise (Unlimited employees)"
+            raise AppError(
+                f"Employee limit reached ({active_emp_count}/{max_emp}) on your {emp_lim['plan_name']} Plan. Please upgrade to {next_plan} to onboard more employees.",
+                403,
+                "EMPLOYEE_LIMIT_REACHED",
+            )
+
     email = payload.email.strip().lower()
     if db.query(User).filter_by(email=email).first():
         raise AppError(f"An account with email '{email}' already exists.", 409, "EMAIL_EXISTS")
@@ -3426,7 +3445,7 @@ def manual_onboard_employee(
         notify_user(
             db, user.id, "manual_onboard_welcome",
             f"Welcome to {company.name}! Employee ID: {emp_code}",
-            f"Your Employee HRMS account is live at http://127.0.0.1:5196/. Email: {user.email} · Temp Password: {payload.temp_password}",
+            f"Your Employee HRMS account is live at http://127.0.0.1:5196/c/{company.slug}. Email: {user.email} · Temp Password: {payload.temp_password}",
             "/me",
             send_email=True,
             recipient_email=user.email,
@@ -3445,7 +3464,7 @@ def manual_onboard_employee(
         "recruitment_request_id": req_id,
         "org_assignment_type": payload.org_assignment_type,
         "client_org_name": payload.client_org_name.strip() if payload.org_assignment_type == "client_org" else "",
-        "hrms_url": "http://127.0.0.1:5196/",
+        "hrms_url": f"http://127.0.0.1:5196/c/{company.slug}",
     }, f"Employee {user.full_name} ({emp_code}) onboarded successfully!")
 
 

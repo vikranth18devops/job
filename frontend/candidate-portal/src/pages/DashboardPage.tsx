@@ -83,11 +83,11 @@ export const DashboardPage: React.FC = () => {
   ];
 
   return (
-    <div className="space-y-8">
+    <div className="space-y-6 sm:space-y-8 w-full min-w-0">
       {/* ── Split Cockpit: Sticky Left Profile Rail (3 cols) + Right Command Center (9 cols) ── */}
-      <section className="grid lg:grid-cols-12 gap-5 items-start">
+      <section className="grid grid-cols-1 lg:grid-cols-12 gap-4 sm:gap-5 items-start min-w-0">
         {/* LEFT STICKY PROFILE CARD */}
-        <aside className="lg:col-span-3 lg:sticky lg:top-[124px]">
+        <aside className="lg:col-span-3 lg:sticky lg:top-[124px] min-w-0 w-full">
           <div className="rounded-3xl border bg-white shadow-md overflow-hidden" style={{ borderColor: 'var(--hs-border)' }}>
             {/* Top Geometric Accent Banner */}
             <div
@@ -206,27 +206,27 @@ export const DashboardPage: React.FC = () => {
         </aside>
 
         {/* RIGHT COMMAND COCKPIT */}
-        <div className="lg:col-span-9 space-y-5">
+        <div className="lg:col-span-9 space-y-4 sm:space-y-5 min-w-0 w-full">
           {/* Top Greeting Bar */}
           <div
-            className="rounded-3xl border bg-white px-6 py-4 shadow-sm flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+            className="rounded-3xl border bg-white px-4 sm:px-6 py-4 shadow-sm flex flex-col sm:flex-row sm:items-center justify-between gap-3 min-w-0"
             style={{ borderColor: 'var(--hs-border)' }}
           >
-            <div>
+            <div className="min-w-0">
               <div className="text-[10.5px] font-extrabold uppercase tracking-wider text-blue-700">
                 Career Cockpit · Free Forever
               </div>
-              <h1 className="text-2xl sm:text-3xl font-extrabold tracking-tight" style={{ color: '#0F172A' }}>
+              <h1 className="text-xl sm:text-2xl xl:text-3xl font-extrabold tracking-tight" style={{ color: '#0F172A' }}>
                 {getGreeting()}, {firstName}
               </h1>
-              <p className="text-xs mt-0.5" style={{ color: 'var(--hs-muted)' }}>
+              <p className="text-xs mt-0.5 leading-relaxed" style={{ color: 'var(--hs-muted)' }}>
                 You have <strong className="text-slate-900">{recs.length}</strong> matched role(s), <strong className="text-slate-900">{upcomingInterviews.length}</strong> upcoming interview(s), and <strong className="text-slate-900">{lifecycleReqs.length}</strong> active Request ID(s).
               </p>
             </div>
             <button
               type="button"
               onClick={() => document.getElementById('dash-listings')?.scrollIntoView({ behavior: 'smooth' })}
-              className="inline-flex items-center gap-1.5 px-5 py-2.5 rounded-2xl text-xs font-extrabold text-white shadow-md hover:scale-[1.02] transition shrink-0"
+              className="w-full sm:w-auto inline-flex items-center justify-center gap-1.5 px-5 py-2.5 rounded-2xl text-xs font-extrabold text-white shadow-md hover:scale-[1.02] transition shrink-0"
               style={{ background: 'linear-gradient(135deg, #F97316, #EA580C)' }}
             >
               <Briefcase className="w-4 h-4" /> Explore Roles <ArrowRight className="w-3.5 h-3.5" />
@@ -258,9 +258,9 @@ export const DashboardPage: React.FC = () => {
             {showHistory && (
               <div className="px-5 pb-5 pt-2 border-t" style={{ borderColor: 'var(--hs-border)' }}>
                 {dashQ.isLoading ? (
-                  <div className="grid grid-cols-2 md:grid-cols-4 gap-3.5"><SkeletonCard /><SkeletonCard /><SkeletonCard /><SkeletonCard /></div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3.5"><SkeletonCard /><SkeletonCard /><SkeletonCard /><SkeletonCard /></div>
                 ) : (
-                  <div className="grid grid-cols-2 md:grid-cols-4 gap-3.5">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3.5">
                     {kpis.map((k) => (
                       <button
                         key={k.label}
@@ -287,9 +287,9 @@ export const DashboardPage: React.FC = () => {
           </div>
 
           {/* Dual Analytical Row: Application Progress (5) + Request IDs & Onboarding (7) */}
-          <div className="grid md:grid-cols-12 gap-4 items-stretch">
+          <div className="grid grid-cols-1 md:grid-cols-12 gap-4 items-stretch min-w-0">
             {/* Application Progress */}
-            <section className="md:col-span-5 rounded-3xl border bg-white p-5 shadow-sm space-y-4" style={{ borderColor: 'var(--hs-border)' }}>
+            <section className="md:col-span-5 rounded-3xl border bg-white p-4 sm:p-5 shadow-sm space-y-4 min-w-0" style={{ borderColor: 'var(--hs-border)' }}>
               <div className="flex items-center justify-between">
                 <div className="flex items-center gap-2">
                   <TrendingUp className="w-4 h-4 text-orange-600" />
@@ -317,7 +317,7 @@ export const DashboardPage: React.FC = () => {
             </section>
 
             {/* Request IDs, Onboarding & Interviews */}
-            <section className="md:col-span-7 rounded-3xl border bg-white p-5 shadow-sm flex flex-col justify-between gap-4" style={{ borderColor: 'var(--hs-border)' }}>
+            <section className="md:col-span-7 rounded-3xl border bg-white p-4 sm:p-5 shadow-sm flex flex-col justify-between gap-4 min-w-0" style={{ borderColor: 'var(--hs-border)' }}>
               <div className="space-y-3">
                 <div className="flex items-center justify-between">
                   <div className="flex items-center gap-2">
@@ -342,7 +342,7 @@ export const DashboardPage: React.FC = () => {
                         key={lr.id}
                         type="button"
                         onClick={() => nav(hasOfferOrOnboarding ? '/onboarding' : '/applications')}
-                        className="w-full text-left p-3.5 rounded-2xl border bg-gradient-to-r from-slate-50 to-indigo-50/40 hover:border-indigo-400 hover:shadow-sm transition flex items-center justify-between gap-3"
+                        className="w-full text-left p-3 sm:p-3.5 rounded-2xl border bg-gradient-to-r from-slate-50 to-indigo-50/40 hover:border-indigo-400 hover:shadow-sm transition flex flex-wrap sm:flex-nowrap items-center justify-between gap-2 sm:gap-3 min-w-0"
                         style={{ borderColor: '#E2E8F0' }}
                       >
                         <div className="min-w-0 space-y-0.5">
@@ -394,9 +394,9 @@ export const DashboardPage: React.FC = () => {
               </Link>
             </div>
             {recQ.isLoading ? (
-              <div className="grid md:grid-cols-3 gap-4"><SkeletonCard /><SkeletonCard /><SkeletonCard /></div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-4"><SkeletonCard /><SkeletonCard /><SkeletonCard /></div>
             ) : (
-              <div className="grid md:grid-cols-3 gap-4">
+              <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-4">
                 {recs.slice(0, 3).map((job: any) => (
                   <button
                     key={job.id}

@@ -197,10 +197,11 @@ def _serialize_user(ctx: AuthContext, db: Session | None = None) -> dict:
             license_status = None
             license_tier = None
             user_license_key = None
+            tab_overrides = {}
             try:
                 from app.core.entitlements import get_company_entitlements
                 from app.core.licensing import get_active_company_license
-                from app.models import License
+                from app.models import License, PlatformSetting
 
                 ents = get_company_entitlements(db, comp.id)
                 plan_code = ents.get("plan_code") or "free"
@@ -215,6 +216,11 @@ def _serialize_user(ctx: AuthContext, db: Session | None = None) -> dict:
                 user_lic = db.query(License).filter_by(company_id=comp.id, user_id=u.id, status="active").first()
                 if user_lic:
                     user_license_key = user_lic.license_key
+                ps_tabs = db.query(PlatformSetting).filter_by(key="company_tab_overrides").first()
+                if ps_tabs and isinstance(ps_tabs.value_json, dict):
+                    comp_ov = ps_tabs.value_json.get(comp.id)
+                    if isinstance(comp_ov, dict):
+                        tab_overrides = comp_ov
             except Exception:
                 pass
             company_info = {
@@ -240,6 +246,7 @@ def _serialize_user(ctx: AuthContext, db: Session | None = None) -> dict:
                 "license_status": license_status,
                 "license_tier": license_tier,
                 "user_license_key": user_license_key,
+                "tab_overrides": tab_overrides,
             }
     pan_id = (
         get_candidate_pan_id(db, u.id)
@@ -565,6 +572,9 @@ def public_company_portal(slug: str, db: Session = Depends(get_db)):
     act_info = act_map.get(comp.id) or {}
     lic_activated = (comp.id in act_map) or (not lic_pending and bool(active_lic))
     renews_at = active_lic.expires_at.isoformat() if (active_lic and active_lic.expires_at) else None
+    tier_code = (active_lic.tier if active_lic else None) or ""
+    hrms_enabled = True
+    max_employees = 20 if tier_code == "company_starter" else (100 if tier_code == "company_growth" else -1)
 
     return ok({
         "id": comp.id,
@@ -577,12 +587,225 @@ def public_company_portal(slug: str, db: Session = Depends(get_db)):
         "city": comp.city,
         "country": comp.country,
         "tagline": comp.tagline,
+        "license_tier": tier_code,
+        "hrms_enabled": hrms_enabled,
+        "max_employees": max_employees,
         "license_pending": lic_pending,
         "license_activated": lic_activated,
         "license_activated_at": act_info.get("activated_at"),
         "license_renews_at": renews_at,
         **_portal_urls(comp.slug),
     })
+
+
+class PublicEmployerOnboardIn(BaseModel):
+    invite_token: Optional[str] = None
+    company_name: str = Field(min_length=2, max_length=160)
+    tagline: Optional[str] = Field(default=None, max_length=240)
+    industry: str = Field(default="SaaS & Enterprise", max_length=100)
+    company_size: str = Field(default="10-50", max_length=50)
+    city: str = Field(default="Bengaluru", max_length=80)
+    country: str = Field(default="India", max_length=80)
+    gst_number: Optional[str] = Field(default=None, max_length=40)
+    brand_color: str = Field(default="#0D9488", max_length=20)
+    logo_url: Optional[str] = None
+    departments: str = Field(default="Engineering, Talent, Finance")
+    full_name: str = Field(min_length=2, max_length=120)
+    email: EmailStr
+    mobile: Optional[str] = Field(default=None, max_length=24)
+    password: str = Field(min_length=8, max_length=128)
+    license_tier: str = Field(default="company_growth")
+    billing_cycle: str = Field(default="annual")
+    validity_days: int = Field(default=365, ge=30, le=1825)
+    payment_method: str = Field(default="UPI / Bank Transfer")
+    payment_reference: str = Field(default="", max_length=120)
+    coupon_code: Optional[str] = Field(default=None, max_length=40)
+
+
+@router.get("/employer-onboarding-info/{token}")
+def get_public_onboarding_invite(token: str, db: Session = Depends(get_db)):
+    """Validate an employer onboarding invite token and return prefill info."""
+    from app.models import PlatformSetting
+    ps = db.query(PlatformSetting).filter_by(key="employer_onboarding_invites").first()
+    invites = (ps.value_json or {}) if ps and isinstance(ps.value_json, dict) else {}
+    inv = invites.get((token or "").strip())
+    if not inv:
+        raise AppError("This onboarding link is invalid or has expired.", 404, "INVITE_NOT_FOUND")
+    return ok({
+        "token": token,
+        "client_email": inv.get("client_email", ""),
+        "company_name": inv.get("company_name", ""),
+        "contact_name": inv.get("contact_name", ""),
+        "note": inv.get("note", ""),
+        "status": inv.get("status", "pending"),
+        "created_at": inv.get("created_at"),
+        "submitted_at": inv.get("submitted_at"),
+    })
+
+
+@router.post("/employer-onboarding/submit")
+def submit_public_employer_onboarding(
+    payload: PublicEmployerOnboardIn,
+    request: Request,
+    db: Session = Depends(get_db),
+):
+    """Public client submission endpoint. Lands in Master Admin awaiting payment confirmation."""
+    import re
+    from sqlalchemy.orm.attributes import flag_modified
+    from app.models import PlatformSetting, Role, UserRole, CompanyMember, Department
+
+    email = payload.email.strip().lower()
+    if db.query(User).filter(User.email == email, User.is_deleted.is_(False)).first():
+        raise AppError("An account with this owner email already exists.", 409, "EMAIL_EXISTS")
+
+    mobile_clean = (payload.mobile or "").strip() or None
+    # Multiple accounts/onboarding requests may share the same mobile number.
+
+    base_slug = re.sub(r"[^a-z0-9]+", "-", payload.company_name.strip().lower()).strip("-") or "company"
+    slug = base_slug
+    idx = 2
+    while db.query(Company).filter(Company.slug == slug).first():
+        slug = f"{base_slug}-{idx}"
+        idx += 1
+
+    code_base = re.sub(r"[^A-Z0-9]", "", payload.company_name.upper())[:3] or "CMP"
+    code = f"{code_base}1"
+    cidx = 2
+    while db.query(Company).filter(Company.company_code == code).first():
+        code = f"{code_base}{cidx}"
+        cidx += 1
+
+    owner = User(
+        full_name=payload.full_name.strip(),
+        email=email,
+        mobile=mobile_clean,
+        password_hash=hash_password(payload.password),
+        user_type="employer",
+        email_verified=True,
+        is_active=True,
+    )
+    db.add(owner)
+    db.flush()
+
+    owner_role = db.query(Role).filter_by(code="employer_owner").first()
+    if owner_role:
+        db.add(UserRole(user_id=owner.id, role_id=owner_role.id))
+
+    company = Company(
+        name=payload.company_name.strip(),
+        slug=slug,
+        company_code=code,
+        tagline=(payload.tagline or "").strip() or None,
+        industry=payload.industry.strip() or "SaaS & Enterprise",
+        company_size=payload.company_size.strip() or "10-50",
+        city=payload.city.strip() or "Bengaluru",
+        country=payload.country.strip() or "India",
+        gst_number=(payload.gst_number or "").strip() or None,
+        brand_color=payload.brand_color or "#0D9488",
+        logo_url=payload.logo_url or None,
+        verification_status="pending",
+        owner_user_id=owner.id,
+        email=email,
+        phone=mobile_clean,
+    )
+    db.add(company)
+    db.flush()
+
+    db.add(CompanyMember(company_id=company.id, user_id=owner.id, role_code="employer_owner", title="Owner & Admin", is_active=True))
+    dept_list = [d.strip() for d in (payload.departments or "").split(",") if d.strip()] or ["Engineering", "Talent"]
+    for dname in dept_list[:10]:
+        db.add(Department(company_id=company.id, name=dname))
+
+    # Payment-first gate: ATS/HRMS login stays blocked until Master Admin confirms payment
+    from app.licensing.router import compute_checkout_amount
+    plan_tier = payload.license_tier or "company_growth"
+    billing_cycle = (payload.billing_cycle or "annual").strip().lower()
+    if billing_cycle not in ("monthly", "quarterly", "half_yearly", "annual"):
+        billing_cycle = "annual"
+    pricing = compute_checkout_amount(db, plan_tier, billing_cycle, payload.coupon_code, consume=True)
+    plan_label = pricing["plan_name"]
+    default_amount = pricing["total_inr"]
+    default_days = pricing["validity_days"]
+
+    ps_pay = db.query(PlatformSetting).filter_by(key="company_onboarding_payments").first()
+    pay_map = dict(ps_pay.value_json or {}) if ps_pay and isinstance(ps_pay.value_json, dict) else {}
+    pay_map[company.id] = {
+        "status": "awaiting_payment",
+        "tier": plan_tier,
+        "billing_cycle": billing_cycle,
+        "plan_name": plan_label,
+        "base_price_inr": pricing["base_price_inr"],
+        "coupon_code": pricing["coupon_code"],
+        "discount_inr": pricing["discount_inr"],
+        "gst_inr": pricing["gst_inr"],
+        "amount_inr": default_amount,
+        "validity_days": default_days,
+        "payment_method": payload.payment_method or "UPI / Bank Transfer",
+        "payment_reference": (payload.payment_reference or "").strip(),
+        "source": "client_onboarding_link",
+        "invite_token": payload.invite_token or "",
+        "confirmed_at": None,
+        "confirmed_by": "",
+        "created_at": datetime.now(timezone.utc).isoformat(),
+    }
+    if ps_pay:
+        ps_pay.value_json = pay_map
+        flag_modified(ps_pay, "value_json")
+    else:
+        db.add(PlatformSetting(
+            key="company_onboarding_payments",
+            category="billing",
+            value_json=pay_map,
+            description="Employer onboarding payment confirmation gate before license generation",
+        ))
+
+    if payload.invite_token:
+        ps_inv = db.query(PlatformSetting).filter_by(key="employer_onboarding_invites").first()
+        if ps_inv and isinstance(ps_inv.value_json, dict) and payload.invite_token in ps_inv.value_json:
+            inv_map = dict(ps_inv.value_json)
+            inv_map[payload.invite_token] = {
+                **inv_map[payload.invite_token],
+                "status": "submitted",
+                "company_id": company.id,
+                "company_slug": company.slug,
+                "submitted_at": datetime.now(timezone.utc).isoformat(),
+            }
+            ps_inv.value_json = inv_map
+            flag_modified(ps_inv, "value_json")
+
+    urls = _portal_urls(company.slug)
+    admins = db.query(User).filter(User.user_type == "admin", User.is_deleted.is_(False)).all()
+    for admin_u in admins:
+        notify_user(
+            db,
+            admin_u.id,
+            "employer_onboarding_submitted",
+            f"Onboarding Form Submitted: {company.name}",
+            f"{owner.full_name} ({owner.email}) submitted company onboarding via link. Plan: {plan_label} (₹{default_amount:,}). Ref: {payload.payment_reference or 'Pending'}. Confirm payment to issue License Key.",
+            "/employers",
+        )
+
+    log_audit(
+        db,
+        "auth.employer_onboarding.submitted",
+        "company",
+        company.id,
+        company_id=company.id,
+        request=request,
+        new_value={"company": company.name, "slug": slug, "owner_email": email, "tier": plan_tier, "payment_ref": payload.payment_reference},
+    )
+    db.commit()
+    return ok({
+        "company_id": company.id,
+        "company_name": company.name,
+        "company_code": company.company_code,
+        "slug": company.slug,
+        "owner_email": owner.email,
+        "plan_name": plan_label,
+        "amount_inr": default_amount,
+        "payment_status": "awaiting_payment",
+        **urls,
+    }, "Onboarding submitted! Once our team confirms payment, you'll receive your License Key and login credentials by email.")
 
 
 @router.get("/me")

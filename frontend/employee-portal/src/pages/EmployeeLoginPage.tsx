@@ -7,32 +7,47 @@ import {
 import { api, Button, CompanyLogo, useAuth, useToast } from '@hiresphere/shared-ui';
 
 export const EmployeeLoginPage: React.FC = () => {
-  const { login } = useAuth();
+  const { login, logout } = useAuth();
   const { toast } = useToast();
   const nav = useNavigate();
   const { slug } = useParams();
+  const pathSlug = window.location.pathname.match(/^\/c\/([^/]+)/)?.[1] || '';
+  const activeSlug = slug || pathSlug;
   const [tenant, setTenant] = useState<any | null>(null);
 
   useEffect(() => {
-    if (!slug) {
+    if (!activeSlug) {
       setTenant(null);
       return;
     }
-    api.get(`/auth/company-portal/${encodeURIComponent(slug)}`)
+    api.get(`/auth/company-portal/${encodeURIComponent(activeSlug)}`)
       .then((r) => setTenant(r.data))
       .catch(() => setTenant(null));
-  }, [slug]);
+  }, [activeSlug]);
 
-  const [email, setEmail] = useState('vikranth.sunkarpally@kalaveda.example.in');
-  const [password, setPassword] = useState('HireSphere@2026!');
+  const [email, setEmail] = useState(activeSlug ? '' : 'vikranth.sunkarpally@kalaveda.example.in');
+  const [password, setPassword] = useState(activeSlug ? '' : 'HireSphere@2026!');
+  const [authError, setAuthError] = useState('');
   const [showPw, setShowPw] = useState(false);
   const [busy, setBusy] = useState(false);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    setAuthError('');
     setBusy(true);
     try {
-      await login(email.trim(), password);
+      const res = await login(email.trim(), password);
+      const loggedUser = res?.user;
+      const roles: string[] = loggedUser?.roles || [];
+      const isMasterOrPlatform = roles.some((r: string) => ['master_super_admin', 'platform_admin'].includes(r));
+      const userSlug = String(loggedUser?.company?.slug || '').toLowerCase();
+      if (activeSlug && !isMasterOrPlatform && userSlug !== activeSlug.toLowerCase()) {
+        await logout();
+        const msg = `You are not authorized to access ${tenant?.name || activeSlug}'s HRMS portal. Your account belongs to ${loggedUser?.company?.name || 'another organization'}.`;
+        setAuthError(msg);
+        toast(msg, 'error');
+        return;
+      }
       toast('Welcome to your Employee HRMS Portal!', 'success');
       nav('/me', { replace: true });
     } catch (err: any) {
@@ -123,6 +138,11 @@ export const EmployeeLoginPage: React.FC = () => {
             className="rounded-3xl border p-6 sm:p-7 space-y-4 shadow-lg"
             style={{ backgroundColor: 'var(--hs-surface-solid)', borderColor: 'var(--hs-border)' }}
           >
+            {authError && (
+              <div className="p-3 rounded-xl border border-rose-300 bg-rose-50 text-rose-800 text-xs font-semibold">
+                {authError}
+              </div>
+            )}
             <label className="block space-y-1.5">
               <span className="text-xs font-bold">Work Email</span>
               <input
@@ -193,7 +213,7 @@ export const EmployeeLoginPage: React.FC = () => {
 
           <div className="text-center text-xs" style={{ color: 'var(--hs-muted)' }}>
             Are you an HR Admin, Owner, or Recruiter?{' '}
-            <a href="http://127.0.0.1:5194/login" className="font-bold hover:underline" style={{ color: 'var(--hs-jade)' }}>
+            <a href={tenant?.ats_url || 'http://127.0.0.1:5194/login'} className="font-bold hover:underline" style={{ color: 'var(--hs-jade)' }}>
               Open Employer Admin Portal →
             </a>
           </div>

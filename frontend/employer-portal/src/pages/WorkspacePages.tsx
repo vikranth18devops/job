@@ -13,6 +13,7 @@ import { DepartmentsManager } from '../components/DepartmentsManager';
 import { CandidateDetailDrawer } from '../components/CandidateDetailDrawer';
 import { CreateLicensedMemberModal } from '../components/CreateLicensedMemberModal';
 import { CompanyOrgStructureTab } from '../components/CompanyOrgStructureTab';
+import { PlanUpgradeSection } from '../components/PlanUpgradeSection';
 
 export const CompanyProfilePage: React.FC = () => {
   const { toast } = useToast();
@@ -2952,48 +2953,9 @@ export const EmployerBillingPage: React.FC = () => {
 
   return (
     <div className="space-y-6">
-      <PageHeader title="Billing, Plans & Job Credits" subtitle="All four HireSphere monetization models (Freemium, Free, Pay-Per-Job, Enterprise) powered by one entitlement engine." />
+      <PageHeader title="Billing & Plans" subtitle="Manage your active ATS + HRMS plan, upgrades, and invoices." />
 
-      <div className="grid md:grid-cols-3 gap-4">
-        <Card><div className="text-xs opacity-60">Active Tier</div><div className="text-xl font-extrabold mt-1">{ents?.plan_name || 'Free Tier'}</div><Badge tone="jade" className="mt-2">{ents?.source}</Badge></Card>
-        <Card><div className="text-xs opacity-60">Job Credits Remaining</div><div className="text-xl font-extrabold font-mono-num mt-1">{ents?.total_credits ?? 0}</div><p className="text-xs mt-1" style={{ color: 'var(--hs-muted)' }}>Used automatically when plan limit is full.</p></Card>
-        <Card><div className="text-xs opacity-60">Promo Coupon</div><Input placeholder="e.g. LAUNCH25" value={coupon} onChange={(e) => setCoupon(e.target.value)} className="mt-1" /></Card>
-      </div>
-
-      <div className="grid md:grid-cols-3 lg:grid-cols-5 gap-4">
-        {plans.map((p: any) => (
-          <Card key={p.id} className="flex flex-col justify-between gap-3">
-            <div>
-              {p.is_featured && <Badge tone="saffron" className="mb-2">Popular</Badge>}
-              <h3 className="font-bold text-base">{p.name}</h3>
-              <div className="text-xl font-extrabold font-mono-num mt-2">₹{p.price_inr.toLocaleString('en-IN')}<span className="text-xs font-normal opacity-60">/{p.billing_cycle}</span></div>
-              <div className="text-[11px] mt-2 space-y-1" style={{ color: 'var(--hs-muted)' }}>
-                <div>Jobs: {p.entitlements.job_postings === -1 ? 'Unlimited' : p.entitlements.job_postings}</div>
-                <div>Seats: {p.entitlements.recruiter_seats === -1 ? 'Unlimited' : p.entitlements.recruiter_seats}</div>
-              </div>
-            </div>
-            <Button size="sm" variant={p.is_featured ? 'saffron' : 'outline'} onClick={() => checkoutPlan(p.code)}>Select</Button>
-          </Card>
-        ))}
-      </div>
-
-      {models?.model_c_pay_per_job_enabled && (
-        <Card>
-          <h3 className="font-bold text-sm mb-3 flex items-center gap-2"><CreditCard className="w-4 h-4" style={{ color: 'var(--hs-saffron)' }} /> Pay-Per-Job Posting Credits (Model C)</h3>
-          <div className="grid sm:grid-cols-3 gap-3">
-            {[
-              { type: 'standard', label: 'Standard Job Credit', price: models.single_job_price_inr },
-              { type: 'urgent', label: 'Urgent Hiring Credit', price: models.urgent_hiring_price_inr },
-              { type: 'featured', label: 'Featured Job Credit', price: models.featured_job_price_inr },
-            ].map((item) => (
-              <div key={item.type} className="p-4 rounded-xl border flex justify-between items-center" style={{ borderColor: 'var(--hs-border)' }}>
-                <div><div className="font-bold text-xs">{item.label}</div><div className="font-mono-num text-sm font-extrabold">₹{item.price}</div></div>
-                <Button size="sm" variant="outline" onClick={() => buyCredit(item.type)}>Buy</Button>
-              </div>
-            ))}
-          </div>
-        </Card>
-      )}
+      <PlanUpgradeSection />
 
       <Card>
         <h3 className="font-bold text-sm mb-3">Invoices</h3>

@@ -209,8 +209,8 @@ export const AdminLicensesPage: React.FC = () => {
             ) : filteredLicenses.map((l: any) => (
               <tr key={l.id} className="border-b last:border-0 hover:bg-black/[0.02]" style={{ borderColor: 'var(--hs-border)' }}>
                 <td className="p-4">
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    <span className="font-mono-num font-bold text-xs px-2 py-0.5 rounded bg-slate-100 border border-slate-200 select-all">
+                  <div className="flex items-center gap-1.5 whitespace-nowrap">
+                    <span className="font-mono-num font-bold text-xs px-2.5 py-1 rounded-lg bg-slate-100 border border-slate-200 select-all min-w-[146px] inline-block text-center">
                       {revealedKeys[l.id]
                         ? l.license_key
                         : `${String(l.license_key || '').slice(0, 3)}${'•'.repeat(Math.max(6, String(l.license_key || '').length - 3))}`}
@@ -218,29 +218,31 @@ export const AdminLicensesPage: React.FC = () => {
                     <button
                       type="button"
                       onClick={() => setRevealedKeys((prev) => ({ ...prev, [l.id]: !prev[l.id] }))}
-                      className="text-[10.5px] font-extrabold text-sky-700 hover:underline inline-flex items-center gap-0.5"
+                      className="w-7 h-7 rounded-lg border border-sky-200 bg-sky-50 hover:bg-sky-100 text-sky-700 inline-flex items-center justify-center shrink-0 transition"
                       title={revealedKeys[l.id] ? 'Hide key' : 'View full key'}
+                      aria-label={revealedKeys[l.id] ? 'Hide key' : 'View full key'}
                     >
-                      {revealedKeys[l.id] ? <EyeOff className="w-3 h-3" /> : <Eye className="w-3 h-3" />}
-                      {revealedKeys[l.id] ? 'Hide' : 'View'}
+                      {revealedKeys[l.id] ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
                     </button>
                     <button
                       type="button"
                       onClick={() => { navigator.clipboard?.writeText(l.license_key || ''); toast('License key copied!', 'success'); }}
-                      className="text-[10.5px] font-bold text-slate-600 hover:underline inline-flex items-center gap-0.5"
+                      className="w-7 h-7 rounded-lg border border-slate-200 bg-white hover:bg-slate-100 text-slate-600 inline-flex items-center justify-center shrink-0 transition"
                       title="Copy full key"
+                      aria-label="Copy full key"
                     >
-                      <Copy className="w-3 h-3" /> Copy
+                      <Copy className="w-3.5 h-3.5" />
                     </button>
                     {l.company_id && l.license_type === 'company' && l.status === 'active' && (
                       <button
                         type="button"
                         disabled={regenMut.isPending}
                         onClick={() => regenMut.mutate(l.company_id)}
-                        className="text-[10.5px] font-extrabold text-amber-700 hover:underline disabled:opacity-40"
+                        className="w-7 h-7 rounded-lg border border-amber-200 bg-amber-50 hover:bg-amber-100 text-amber-700 inline-flex items-center justify-center shrink-0 disabled:opacity-40 transition"
                         title="Regenerate license key (requires re-activation on next owner login)"
+                        aria-label="Regenerate license key"
                       >
-                        Regen
+                        <RefreshCw className={`w-3.5 h-3.5 ${regenMut.isPending ? 'animate-spin' : ''}`} />
                       </button>
                     )}
                   </div>

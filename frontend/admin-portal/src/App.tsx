@@ -2,7 +2,7 @@ import React from 'react';
 import { Navigate, Route, Routes } from 'react-router-dom';
 import {
   Bell, Briefcase, Building2, CreditCard, FileText, KeyRound, Layers, LayoutDashboard,
-  Palette, Plug, ScrollText, Settings, Shield, ShieldAlert, Sparkles, Ticket, Users,
+  Megaphone, Palette, Plug, ScrollText, Settings, Shield, Sparkles, Ticket, Users,
 } from 'lucide-react';
 import { PortalShell, useAuth } from '@hiresphere/shared-ui';
 import { AdminAuthPage } from './pages/AdminAuthPage';
@@ -11,6 +11,7 @@ import { AdminLicensesPage } from './pages/AdminLicensesPage';
 import { AdminCandidateTabsPage } from './pages/AdminCandidateTabsPage';
 import { AdminThemePage } from './pages/AdminThemePage';
 import { AdminOnboardCompanyPage } from './pages/AdminOnboardCompanyPage';
+import { AdminBroadcastPage } from './pages/AdminBroadcastPage';
 import { AdminAIPage, AdminEntitiesPage, AdminGovernancePage, AdminMonetizationPage } from './pages/AdminPages';
 
 const ProtectedLayout: React.FC<{ children: React.ReactNode }> = ({ children }) => {
@@ -19,23 +20,24 @@ const ProtectedLayout: React.FC<{ children: React.ReactNode }> = ({ children }) 
   if (!user) return <Navigate to="/login" replace />;
 
   const navItems = [
-    { to: '/', label: 'Dashboard', group: 'Command', icon: <LayoutDashboard className="w-4 h-4" /> },
-    { to: '/candidates', label: 'Candidates', group: 'Marketplace', icon: <Users className="w-4 h-4" /> },
-    { to: '/employers', label: 'Employers', group: 'Marketplace', icon: <Building2 className="w-4 h-4" /> },
-    { to: '/jobs', label: 'Jobs', group: 'Marketplace', icon: <Briefcase className="w-4 h-4" /> },
-    { to: '/licenses', label: 'Licenses', group: 'Revenue', icon: <KeyRound className="w-4 h-4" /> },
-    { to: '/monetization', label: 'Plans & Billing', group: 'Revenue', icon: <CreditCard className="w-4 h-4" /> },
-    { to: '/ai', label: 'AI Configuration', group: 'Intelligence', icon: <Sparkles className="w-4 h-4" /> },
-    { to: '/integrations', label: 'Integrations', group: 'Intelligence', icon: <Plug className="w-4 h-4" /> },
-    { to: '/support', label: 'Support & Queue', group: 'Governance', icon: <Ticket className="w-4 h-4" /> },
-    { to: '/roles', label: 'Roles & RBAC', group: 'Governance', icon: <Shield className="w-4 h-4" /> },
-    { to: '/audit', label: 'Audit Logs', group: 'Governance', icon: <ScrollText className="w-4 h-4" /> },
-    { to: '/cms', label: 'CMS & Banners', group: 'Platform', icon: <FileText className="w-4 h-4" /> },
-    { to: '/candidate-tabs', label: 'Marketplace Tabs', group: 'Platform', icon: <Layers className="w-4 h-4" /> },
-    { to: '/theme', label: 'Global Theme', group: 'Platform', icon: <Palette className="w-4 h-4" /> },
-    { to: '/taxonomy', label: 'Taxonomy', group: 'Platform', icon: <Layers className="w-4 h-4" /> },
-    { to: '/notifications', label: 'Notifications', group: 'Platform', icon: <Bell className="w-4 h-4" /> },
-    { to: '/settings', label: 'Settings', group: 'Platform', icon: <Settings className="w-4 h-4" /> },
+    { to: '/', label: 'Dashboard', group: 'Command', icon: <span className="w-6 h-6 rounded-lg bg-blue-500/15 text-blue-600 flex items-center justify-center"><LayoutDashboard className="w-3.5 h-3.5" /></span> },
+    { to: '/candidates', label: 'Candidates', group: 'Marketplace', icon: <span className="w-6 h-6 rounded-lg bg-indigo-500/15 text-indigo-600 flex items-center justify-center"><Users className="w-3.5 h-3.5" /></span> },
+    { to: '/employers', label: 'Employers', group: 'Marketplace', icon: <span className="w-6 h-6 rounded-lg bg-orange-500/15 text-orange-600 flex items-center justify-center"><Building2 className="w-3.5 h-3.5" /></span> },
+    { to: '/jobs', label: 'Jobs', group: 'Marketplace', icon: <span className="w-6 h-6 rounded-lg bg-amber-500/15 text-amber-600 flex items-center justify-center"><Briefcase className="w-3.5 h-3.5" /></span> },
+    { to: '/licenses', label: 'Licenses', group: 'Revenue', icon: <span className="w-6 h-6 rounded-lg bg-amber-500/15 text-amber-700 flex items-center justify-center"><KeyRound className="w-3.5 h-3.5" /></span> },
+    { to: '/monetization', label: 'Plans & Billing', group: 'Revenue', icon: <span className="w-6 h-6 rounded-lg bg-emerald-500/15 text-emerald-600 flex items-center justify-center"><CreditCard className="w-3.5 h-3.5" /></span> },
+    { to: '/ai', label: 'AI Configuration', group: 'Intelligence', icon: <span className="w-6 h-6 rounded-lg bg-fuchsia-500/15 text-fuchsia-600 flex items-center justify-center"><Sparkles className="w-3.5 h-3.5" /></span> },
+    { to: '/integrations', label: 'Integrations', group: 'Intelligence', icon: <span className="w-6 h-6 rounded-lg bg-purple-500/15 text-purple-600 flex items-center justify-center"><Plug className="w-3.5 h-3.5" /></span> },
+    { to: '/support', label: 'Support & Queue', group: 'Governance', icon: <span className="w-6 h-6 rounded-lg bg-rose-500/15 text-rose-600 flex items-center justify-center"><Ticket className="w-3.5 h-3.5" /></span> },
+    { to: '/roles', label: 'Roles & RBAC', group: 'Governance', icon: <span className="w-6 h-6 rounded-lg bg-cyan-500/15 text-cyan-600 flex items-center justify-center"><Shield className="w-3.5 h-3.5" /></span> },
+    { to: '/audit', label: 'Audit Logs', group: 'Governance', icon: <span className="w-6 h-6 rounded-lg bg-teal-500/15 text-teal-600 flex items-center justify-center"><ScrollText className="w-3.5 h-3.5" /></span> },
+    { to: '/cms', label: 'CMS & Banners', group: 'Platform', icon: <span className="w-6 h-6 rounded-lg bg-sky-500/15 text-sky-600 flex items-center justify-center"><FileText className="w-3.5 h-3.5" /></span> },
+    { to: '/candidate-tabs', label: 'Marketplace Tabs', group: 'Platform', icon: <span className="w-6 h-6 rounded-lg bg-lime-500/15 text-lime-700 flex items-center justify-center"><Layers className="w-3.5 h-3.5" /></span> },
+    { to: '/theme', label: 'Global Theme', group: 'Platform', icon: <span className="w-6 h-6 rounded-lg bg-pink-500/15 text-pink-600 flex items-center justify-center"><Palette className="w-3.5 h-3.5" /></span> },
+    { to: '/taxonomy', label: 'Taxonomy', group: 'Platform', icon: <span className="w-6 h-6 rounded-lg bg-violet-500/15 text-violet-600 flex items-center justify-center"><Layers className="w-3.5 h-3.5" /></span> },
+    { to: '/broadcast', label: 'Broadcast Hub', group: 'Platform', icon: <span className="w-6 h-6 rounded-lg bg-rose-500/15 text-rose-600 flex items-center justify-center"><Megaphone className="w-3.5 h-3.5" /></span> },
+    { to: '/notifications', label: 'Notifications', group: 'Platform', icon: <span className="w-6 h-6 rounded-lg bg-amber-500/15 text-amber-600 flex items-center justify-center"><Bell className="w-3.5 h-3.5" /></span> },
+    { to: '/settings', label: 'Settings', group: 'Platform', icon: <span className="w-6 h-6 rounded-lg bg-slate-500/15 text-slate-600 flex items-center justify-center"><Settings className="w-3.5 h-3.5" /></span> },
   ];
 
   return (
@@ -64,6 +66,7 @@ export default function App() {
       <Route path="/candidate-tabs" element={<ProtectedLayout><AdminCandidateTabsPage /></ProtectedLayout>} />
       <Route path="/theme" element={<ProtectedLayout><AdminThemePage /></ProtectedLayout>} />
       <Route path="/taxonomy" element={<ProtectedLayout><AdminGovernancePage section="taxonomy" /></ProtectedLayout>} />
+      <Route path="/broadcast" element={<ProtectedLayout><AdminBroadcastPage /></ProtectedLayout>} />
       <Route path="/notifications" element={<ProtectedLayout><AdminGovernancePage section="notifications" /></ProtectedLayout>} />
       <Route path="/integrations" element={<ProtectedLayout><AdminGovernancePage section="integrations" /></ProtectedLayout>} />
       <Route path="/settings" element={<ProtectedLayout><AdminGovernancePage section="settings" /></ProtectedLayout>} />

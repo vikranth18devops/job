@@ -1,11 +1,13 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { Check, Copy, Eye, EyeOff, KeyRound, LayoutGrid, List, Lock, Plus, RotateCcw, Search, Shield, ShieldOff, Sparkles, Star, Trash2, X } from 'lucide-react';
+import { Check, Copy, Eye, EyeOff, KeyRound, LayoutGrid, Link2, List, Lock, Plus, RotateCcw, Search, Shield, ShieldOff, SlidersHorizontal, Sparkles, Star, Trash2, X } from 'lucide-react';
 import { api, Badge, Button, Card, CompanyLogo, Input, Modal, PageHeader, Select, Textarea, formatLabel, statusTone, useAuth, useToast } from '@hiresphere/shared-ui';
 import { AdminCompanyCredentialsModal } from '../components/AdminCompanyCredentialsModal';
 import { AdminCompanyDetailModal } from '../components/AdminCompanyDetailModal';
 import { MasterAuthModal } from '../components/MasterAuthModal';
+import { SendOnboardingLinkModal } from '../components/SendOnboardingLinkModal';
+import { AdminCmsPanel, AdminSettingsPanel, AdminTaxonomyPanel } from '../components/AdminSystemPanels';
 
 export const AdminEntitiesPage: React.FC<{ tab: 'candidates' | 'employers' | 'jobs' }> = ({ tab }) => {
   const navigate = useNavigate();
@@ -15,7 +17,9 @@ export const AdminEntitiesPage: React.FC<{ tab: 'candidates' | 'employers' | 'jo
   const isMaster = !!user?.roles?.includes('master_super_admin');
   const q = useQuery({ queryKey: [`adm-${tab}`], queryFn: () => api.get(`/admin/${tab}`) });
   const [onboardOpen, setOnboardOpen] = useState(false);
+  const [sendLinkOpen, setSendLinkOpen] = useState(false);
   const [selectedCompanyId, setSelectedCompanyId] = useState<string | null>(null);
+  const [selectedCompanyTab, setSelectedCompanyTab] = useState<'overview' | 'portal_tabs'>('overview');
   const [credsCompanyId, setCredsCompanyId] = useState<string | null>(null);
   const [revealedKeys, setRevealedKeys] = useState<Record<string, boolean>>({});
   const [activeEmpId, setActiveEmpId] = useState<string | null>(null);
@@ -26,6 +30,7 @@ export const AdminEntitiesPage: React.FC<{ tab: 'candidates' | 'employers' | 'jo
   const [candPage, setCandPage] = useState(1);
   const [candPageSize, setCandPageSize] = useState(10);
   const [payModalComp, setPayModalComp] = useState<any | null>(null);
+  const [rejectReason, setRejectReason] = useState('');
   const [payForm, setPayForm] = useState({
     payment_reference: '',
     amount_inr: 59999,
@@ -39,11 +44,22 @@ export const AdminEntitiesPage: React.FC<{ tab: 'candidates' | 'employers' | 'jo
       toast(r.message || 'Payment confirmed & license issued!', 'success');
       if (payModalComp?.id) setRevealedKeys((prev) => ({ ...prev, [payModalComp.id]: true }));
       setPayModalComp(null);
+      setRejectReason('');
       setPayForm({ payment_reference: '', amount_inr: 59999, plan_name: 'Growth Company License', tier: 'company_growth', validity_days: 365 });
       qc.invalidateQueries({ queryKey: ['adm-emps'] });
       qc.invalidateQueries({ queryKey: ['adm-licenses'] });
     },
     onError: (e: any) => toast(e.message || 'Could not confirm payment', 'error'),
+  });
+  const rejectUpgradeMut = useMutation({
+    mutationFn: () => api.post(`/admin/employers/${payModalComp.id}/reject-upgrade`, { reason: rejectReason.trim() || 'Payment could not be verified. Please resubmit with a valid UTR/reference.' }),
+    onSuccess: (r: any) => {
+      toast(r.message || 'Upgrade request declined and employer notified.', 'info');
+      setPayModalComp(null);
+      setRejectReason('');
+      qc.invalidateQueries({ queryKey: ['adm-emps'] });
+    },
+    onError: (e: any) => toast(e.message || 'Could not decline upgrade request', 'error'),
   });
   const regenLicenseMut = useMutation({
     mutationFn: (companyId: string) => api.post(`/admin/employers/${companyId}/license/regenerate`, {}),
@@ -284,6 +300,23 @@ export const AdminEntitiesPage: React.FC<{ tab: 'candidates' | 'employers' | 'jo
                 </div>
               )}
               <Button
+                variant="outline"
+                size="sm"
+                onClick={() => {
+                  q.refetch().then(() => toast('Employers queue refreshed!', 'success'));
+                }}
+              >
+                <RotateCcw className={`w-3.5 h-3.5 ${q.isFetching ? 'animate-spin' : ''}`} /> Refresh
+              </Button>
+              <Button
+                variant="outline"
+                size="sm"
+                disabled={!isMaster}
+                onClick={() => setSendLinkOpen(true)}
+              >
+                <Link2 className="w-4 h-4" /> Send Onboarding Link
+              </Button>
+              <Button
                 variant="saffron"
                 size="sm"
                 disabled={!isMaster}
@@ -291,6 +324,7 @@ export const AdminEntitiesPage: React.FC<{ tab: 'candidates' | 'employers' | 'jo
               >
                 <Plus className="w-4 h-4" /> Onboard Company
               </Button>
+              <SendOnboardingLinkModal open={sendLinkOpen} onClose={() => setSendLinkOpen(false)} />
             </div>
           ) : undefined
         }
@@ -446,6 +480,51 @@ export const AdminEntitiesPage: React.FC<{ tab: 'candidates' | 'employers' | 'jo
               </Button>
             </div>
           </div>
+
+          {/* Pending Plan Upgrade Requests Alert */}
+          {(() => {
+            const pendingUpgrades = rows.filter((x: any) => x.payment_status === 'awaiting_upgrade_payment');
+            if (pendingUpgrades.length === 0) return null;
+            return (
+              <div className="rounded-2xl border-2 border-amber-300 bg-amber-50 p-3.5 space-y-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="text-xs font-extrabold text-amber-950">
+                    {pendingUpgrades.length} Pending Plan Upgrade Request{pendingUpgrades.length > 1 ? 's' : ''} — Verification Required
+                  </div>
+                  <Badge tone="saffron" dot>Action Needed</Badge>
+                </div>
+                <div className="flex flex-wrap gap-2">
+                  {pendingUpgrades.map((u: any) => (
+                    <div key={u.id} className="inline-flex items-center gap-2 rounded-xl bg-white border border-amber-200 px-3 py-1.5 text-[11px]">
+                      <span className="font-extrabold text-slate-900">{u.name}</span>
+                      <span className="text-slate-500">
+                        {String(u.active_license_tier || '').replace('company_', '').toUpperCase() || 'FREE'} → <strong className="text-indigo-700">{u.selected_plan_name}</strong>
+                      </span>
+                      <span className="font-mono-num font-bold text-emerald-700">₹{Number(u.selected_amount_inr || 0).toLocaleString('en-IN')}</span>
+                      <button
+                        type="button"
+                        disabled={!isMaster}
+                        onClick={() => {
+                          setRejectReason('');
+                          setPayForm({
+                            payment_reference: u.payment_reference || '',
+                            amount_inr: Number(u.selected_amount_inr || 59999),
+                            plan_name: u.selected_plan_name || 'Growth Company License',
+                            tier: u.selected_plan_tier || 'company_growth',
+                            validity_days: Number(u.selected_validity_days || 365),
+                          });
+                          setPayModalComp(u);
+                        }}
+                        className="px-2 py-0.5 rounded-md bg-amber-600 hover:bg-amber-700 text-white font-extrabold text-[10px] disabled:opacity-40"
+                      >
+                        Verify &amp; Approve
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            );
+          })()}
 
           {/* Multi-View Content: Cards / Accordion Ledger / Kanban Verification Board */}
           {(() => {
@@ -664,6 +743,7 @@ export const AdminEntitiesPage: React.FC<{ tab: 'candidates' | 'employers' | 'jo
                         >
                           J / M {empSort === 'jobs' ? '▼' : empSort === 'members' ? '▼' : ''}
                         </th>
+                        <th className="py-3 px-3 text-center whitespace-nowrap">Expires In</th>
                         <th className="py-3 px-3 text-center">Status</th>
                         <th className="py-3 px-3 text-right">Actions</th>
                       </tr>
@@ -734,37 +814,72 @@ export const AdminEntitiesPage: React.FC<{ tab: 'candidates' | 'employers' | 'jo
                               )}
                               {r.active_license_key_masked ? (
                                 <>
-                                  <span className="font-mono-num text-[10.5px] font-bold px-2 py-0.5 rounded bg-slate-100 border border-slate-200 text-slate-800 select-all">
+                                  <span className="font-mono-num text-[10.5px] font-bold px-2 py-1 rounded-md bg-slate-100 border border-slate-200 text-slate-800 select-all min-w-[132px] inline-block text-center">
                                     {revealedKeys[r.id] ? r.active_license_key_full : r.active_license_key_masked}
                                   </span>
                                   <button
                                     type="button"
                                     onClick={() => setRevealedKeys((prev) => ({ ...prev, [r.id]: !prev[r.id] }))}
-                                    className="text-[10px] font-extrabold text-sky-700 hover:underline"
+                                    className="w-6 h-6 rounded-md border border-sky-200 bg-sky-50 hover:bg-sky-100 text-sky-700 inline-flex items-center justify-center shrink-0 transition"
+                                    title={revealedKeys[r.id] ? 'Hide key' : 'View full key'}
+                                    aria-label={revealedKeys[r.id] ? 'Hide key' : 'View full key'}
                                   >
-                                    {revealedKeys[r.id] ? 'Hide' : 'View'}
+                                    {revealedKeys[r.id] ? <EyeOff className="w-3 h-3" /> : <Eye className="w-3 h-3" />}
                                   </button>
                                   <button
                                     type="button"
                                     onClick={() => { navigator.clipboard?.writeText(r.active_license_key_full || ''); toast('License key copied!', 'success'); }}
-                                    className="text-[10px] font-bold text-slate-600 hover:underline"
+                                    className="w-6 h-6 rounded-md border border-slate-200 bg-white hover:bg-slate-100 text-slate-600 inline-flex items-center justify-center shrink-0 transition"
+                                    title="Copy full key"
+                                    aria-label="Copy full key"
                                   >
-                                    Copy
+                                    <Copy className="w-3 h-3" />
                                   </button>
                                   <button
                                     type="button"
                                     disabled={!isMaster || regenLicenseMut.isPending}
                                     onClick={() => requireMasterConfirm(`Regenerate License Key for ${r.name}?`, () => regenLicenseMut.mutate(r.id))}
-                                    className="text-[10px] font-extrabold text-amber-700 hover:underline disabled:opacity-40"
+                                    className="w-6 h-6 rounded-md border border-amber-200 bg-amber-50 hover:bg-amber-100 text-amber-700 inline-flex items-center justify-center shrink-0 disabled:opacity-40 transition"
+                                    title="Regenerate license key"
+                                    aria-label="Regenerate license key"
                                   >
-                                    Regen
+                                    <RotateCcw className={`w-3 h-3 ${regenLicenseMut.isPending ? 'animate-spin' : ''}`} />
                                   </button>
+                                  {r.payment_status === 'awaiting_upgrade_payment' && (
+                                    <button
+                                      type="button"
+                                      disabled={!isMaster}
+                                      onClick={() => {
+                                        setRejectReason('');
+                                        setPayForm({
+                                          payment_reference: r.payment_reference || '',
+                                          amount_inr: Number(r.selected_amount_inr || 59999),
+                                          plan_name: r.selected_plan_name || 'Growth Company License',
+                                          tier: r.selected_plan_tier || 'company_growth',
+                                          validity_days: Number(r.selected_validity_days || 365),
+                                        });
+                                        setPayModalComp(r);
+                                      }}
+                                      className="text-[10px] font-extrabold px-2 py-1 rounded-md bg-amber-600 hover:bg-amber-700 text-white disabled:opacity-40 whitespace-nowrap"
+                                    >
+                                      Approve Upgrade → {String(r.selected_plan_tier || '').replace('company_', '').toUpperCase()}
+                                    </button>
+                                  )}
                                 </>
                               ) : (
                                 <button
                                   type="button"
                                   disabled={!isMaster}
-                                  onClick={() => setPayModalComp(r)}
+                                  onClick={() => {
+                                    setPayForm({
+                                      payment_reference: r.payment_reference || '',
+                                      amount_inr: Number(r.selected_amount_inr || 59999),
+                                      plan_name: r.selected_plan_name || 'Growth Company License',
+                                      tier: r.selected_plan_tier || 'company_growth',
+                                      validity_days: Number(r.selected_validity_days || 365),
+                                    });
+                                    setPayModalComp(r);
+                                  }}
                                   className="text-[10px] font-extrabold px-2 py-1 rounded-md bg-amber-600 hover:bg-amber-700 text-white disabled:opacity-40"
                                 >
                                   Confirm Payment &amp; Issue Key
@@ -776,11 +891,35 @@ export const AdminEntitiesPage: React.FC<{ tab: 'candidates' | 'employers' | 'jo
                             <strong>{r.jobs_count}</strong> / {r.members_count ?? 0}
                           </td>
                           <td className="py-2.5 px-3 text-center whitespace-nowrap">
+                            {(() => {
+                              if (!r.active_license_expires_at) {
+                                return <span className="text-[10.5px] font-semibold text-slate-400">Pending</span>;
+                              }
+                              const expMs = new Date(r.active_license_expires_at).getTime();
+                              const daysLeft = Math.ceil((expMs - Date.now()) / (1000 * 60 * 60 * 24));
+                              const shortDate = new Date(r.active_license_expires_at).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' });
+                              const badgeCls = daysLeft <= 0
+                                ? 'bg-rose-100 text-rose-700 border-rose-200'
+                                : daysLeft <= 30
+                                  ? 'bg-amber-100 text-amber-800 border-amber-200'
+                                  : 'bg-emerald-100 text-emerald-700 border-emerald-200';
+                              return (
+                                <div className="inline-flex flex-col items-center leading-tight">
+                                  <span className={`px-2 py-0.5 rounded-full border text-[10px] font-extrabold font-mono-num ${badgeCls}`}>
+                                    {daysLeft <= 0 ? `Expired (${Math.abs(daysLeft)}d ago)` : `${daysLeft}d left`}
+                                  </span>
+                                  <span className="text-[9.5px] text-slate-400 font-mono-num mt-0.5">{shortDate}</span>
+                                </div>
+                              );
+                            })()}
+                          </td>
+                          <td className="py-2.5 px-3 text-center whitespace-nowrap">
                             <Badge tone={statusTone(r.verification_status)} dot>{formatLabel(r.verification_status)}</Badge>
                           </td>
                           <td className="py-2.5 px-3 text-right whitespace-nowrap">
                             <div className="inline-flex items-center justify-end gap-1">
-                              <button type="button" onClick={() => setSelectedCompanyId(r.id)} className="p-1.5 rounded-md border bg-white hover:bg-slate-100" style={{ borderColor: 'var(--hs-border)' }} title="Details"><Eye className="w-3.5 h-3.5" /></button>
+                              <button type="button" onClick={() => { setSelectedCompanyTab('overview'); setSelectedCompanyId(r.id); }} className="p-1.5 rounded-md border bg-white hover:bg-slate-100" style={{ borderColor: 'var(--hs-border)' }} title="Details"><Eye className="w-3.5 h-3.5" /></button>
+                              <button type="button" onClick={() => { setSelectedCompanyTab('portal_tabs'); setSelectedCompanyId(r.id); }} className="p-1.5 rounded-md border bg-white hover:bg-indigo-50 text-indigo-600" style={{ borderColor: 'var(--hs-border)' }} title="Enable / Disable Portal Tabs"><SlidersHorizontal className="w-3.5 h-3.5" /></button>
                               <button type="button" disabled={!isMaster} onClick={() => requireMasterConfirm(`Manage Login Credentials for ${r.name}`, () => setCredsCompanyId(r.id))} className="p-1.5 rounded-md border bg-white hover:bg-amber-50 disabled:opacity-40" style={{ borderColor: 'var(--hs-border)', color: 'var(--hs-saffron)' }} title="Creds"><KeyRound className="w-3.5 h-3.5" /></button>
                               <button type="button" disabled={!isMaster} onClick={() => requireMasterConfirm(`Verify ${r.name}`, () => verifyMut.mutate({ id: r.id, decision: 'verified' }))} className="p-1.5 rounded-md text-white disabled:opacity-40" style={{ backgroundColor: 'var(--hs-jade)' }} title="Verify"><Check className="w-3.5 h-3.5" /></button>
                               <button type="button" disabled={!isMaster} onClick={() => requireMasterConfirm(`Reject ${r.name}`, () => verifyMut.mutate({ id: r.id, decision: 'rejected' }))} className="p-1.5 rounded-md text-white disabled:opacity-40" style={{ backgroundColor: 'var(--hs-rose)' }} title="Reject"><X className="w-3.5 h-3.5" /></button>
@@ -1644,67 +1783,127 @@ export const AdminEntitiesPage: React.FC<{ tab: 'candidates' | 'employers' | 'jo
         </div>
       </Modal>
 
-      {payModalComp && (
-        <Modal
-          open={Boolean(payModalComp)}
-          title={`Confirm Payment & Issue License — ${payModalComp.name}`}
-          onClose={() => setPayModalComp(null)}
-        >
-          <div className="space-y-3 text-xs">
-            <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 text-amber-900">
-              Confirming payment will <strong>generate the License Key</strong>, mark <strong>{payModalComp.name}</strong> as Verified, and email the owner with login URLs, license key, features &amp; module tutorials.
-            </div>
-            <Input
-              label="Payment Reference / UTR / Transaction ID *"
-              placeholder="e.g. UTR20261230881234"
-              value={payForm.payment_reference}
-              onChange={(e) => setPayForm({ ...payForm, payment_reference: e.target.value })}
-              required
-            />
-            <div className="grid grid-cols-2 gap-3">
+      {payModalComp && (() => {
+        const isUpgrade = payModalComp.payment_status === 'awaiting_upgrade_payment';
+        return (
+          <Modal
+            open={Boolean(payModalComp)}
+            title={isUpgrade ? `Verify & Approve Plan Upgrade — ${payModalComp.name}` : `Confirm Payment & Issue License — ${payModalComp.name}`}
+            onClose={() => { setPayModalComp(null); setRejectReason(''); }}
+          >
+            <div className="space-y-3 text-xs">
+              <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 text-amber-900">
+                {isUpgrade ? (
+                  <>
+                    Approving this upgrade will immediately unlock <strong>{payModalComp.selected_plan_name}</strong> inside <strong>{payModalComp.name}</strong>&apos;s ATS &amp; HRMS portals without resetting their license key, and notify the owner.
+                  </>
+                ) : (
+                  <>
+                    Confirming payment will <strong>generate the License Key</strong>, mark <strong>{payModalComp.name}</strong> as Verified, and email the owner with login URLs, license key, features &amp; module tutorials.
+                  </>
+                )}
+              </div>
+              <div className="p-3 rounded-xl bg-sky-50 border border-sky-200 text-sky-900 flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <div className="text-[10px] font-extrabold uppercase tracking-wider text-sky-700">
+                    {isUpgrade ? 'Requested Upgrade Plan' : 'Employer Selected Plan'}
+                  </div>
+                  <div className="font-extrabold">
+                    {isUpgrade && payModalComp.active_license_tier ? (
+                      <span className="text-slate-500 font-semibold mr-1.5 uppercase">{String(payModalComp.active_license_tier).replace('company_', '')} →</span>
+                    ) : null}
+                    {payModalComp.selected_plan_name || payForm.plan_name} · <span className="capitalize">{String(payModalComp.selected_billing_cycle || 'annual').replace('_', '-')}</span>
+                  </div>
+                  {payModalComp.payment_method && (
+                    <div className="text-[10px] text-sky-700 mt-0.5">Method: <strong>{payModalComp.payment_method}</strong>{payModalComp.requested_by ? ` · By ${payModalComp.requested_by}` : ''}</div>
+                  )}
+                </div>
+                <div className="text-right font-mono-num">
+                  <div className="font-black text-sky-950">₹{Number(payModalComp.selected_amount_inr || payForm.amount_inr).toLocaleString('en-IN')}</div>
+                  {payModalComp.selected_coupon_code && (
+                    <div className="text-[10px] font-bold text-emerald-700">Coupon {payModalComp.selected_coupon_code} (−₹{Number(payModalComp.selected_discount_inr || 0).toLocaleString('en-IN')})</div>
+                  )}
+                </div>
+              </div>
               <Input
-                label="Amount Received (INR)"
-                type="number"
-                value={payForm.amount_inr}
-                onChange={(e) => setPayForm({ ...payForm, amount_inr: Number(e.target.value) })}
+                label="Payment Reference / UTR / Transaction ID *"
+                placeholder="e.g. UTR20261230881234"
+                value={payForm.payment_reference}
+                onChange={(e) => setPayForm({ ...payForm, payment_reference: e.target.value })}
+                required
               />
-              <Input
-                label="Validity (Days)"
-                type="number"
-                value={payForm.validity_days}
-                onChange={(e) => setPayForm({ ...payForm, validity_days: Number(e.target.value) })}
+              <div className="grid grid-cols-2 gap-3">
+                <Input
+                  label="Amount Received (INR)"
+                  type="number"
+                  value={payForm.amount_inr}
+                  onChange={(e) => setPayForm({ ...payForm, amount_inr: Number(e.target.value) })}
+                />
+                <Input
+                  label="Validity (Days)"
+                  type="number"
+                  value={payForm.validity_days}
+                  onChange={(e) => setPayForm({ ...payForm, validity_days: Number(e.target.value) })}
+                />
+              </div>
+              <Select
+                label="License Plan"
+                value={payForm.tier}
+                onChange={(e) => setPayForm({
+                  ...payForm,
+                  tier: e.target.value,
+                  plan_name:
+                    e.target.value === 'company_enterprise'
+                      ? 'Enterprise Company License'
+                      : e.target.value === 'company_starter'
+                        ? 'Starter Company License'
+                        : 'Growth Company License',
+                })}
+                options={[
+                  { value: 'company_starter', label: 'Starter Company License (ATS + HRMS · 20 Emp)' },
+                  { value: 'company_growth', label: 'Growth Company License (ATS + HRMS · 100 Emp)' },
+                  { value: 'company_enterprise', label: 'Enterprise Company License (ATS + HRMS · Unlimited)' },
+                ]}
               />
+              {isUpgrade && (
+                <Input
+                  label="Rejection Reason (only if declining)"
+                  placeholder="e.g. UTR not found in bank statement"
+                  value={rejectReason}
+                  onChange={(e) => setRejectReason(e.target.value)}
+                />
+              )}
+              <div className="flex flex-wrap justify-end gap-2 pt-2">
+                <Button variant="outline" onClick={() => { setPayModalComp(null); setRejectReason(''); }}>Cancel</Button>
+                {isUpgrade && (
+                  <Button
+                    variant="outline"
+                    className="!text-rose-700 !border-rose-300 hover:!bg-rose-50"
+                    loading={rejectUpgradeMut.isPending}
+                    onClick={() => rejectUpgradeMut.mutate()}
+                  >
+                    Decline Upgrade
+                  </Button>
+                )}
+                <Button
+                  variant="saffron"
+                  loading={confirmPaymentMut.isPending}
+                  disabled={payForm.payment_reference.trim().length < 3}
+                  onClick={() => confirmPaymentMut.mutate()}
+                >
+                  {isUpgrade ? 'Verify & Approve Upgrade' : 'Confirm Payment, Issue License & Email'}
+                </Button>
+              </div>
             </div>
-            <Select
-              label="License Plan"
-              value={payForm.tier}
-              onChange={(e) => setPayForm({
-                ...payForm,
-                tier: e.target.value,
-                plan_name: e.target.value === 'company_enterprise' ? 'Enterprise Company License' : e.target.value === 'company_pro' ? 'Pro Company License' : 'Growth Company License',
-              })}
-              options={[
-                { value: 'company_growth', label: 'Growth Company License' },
-                { value: 'company_pro', label: 'Pro Company License' },
-                { value: 'company_enterprise', label: 'Enterprise Company License' },
-              ]}
-            />
-            <div className="flex justify-end gap-2 pt-2">
-              <Button variant="outline" onClick={() => setPayModalComp(null)}>Cancel</Button>
-              <Button
-                variant="saffron"
-                loading={confirmPaymentMut.isPending}
-                disabled={payForm.payment_reference.trim().length < 3}
-                onClick={() => confirmPaymentMut.mutate()}
-              >
-                Confirm Payment, Issue License &amp; Email
-              </Button>
-            </div>
-          </div>
-        </Modal>
-      )}
+          </Modal>
+        );
+      })()}
 
-      <AdminCompanyDetailModal companyId={selectedCompanyId} onClose={() => setSelectedCompanyId(null)} />
+      <AdminCompanyDetailModal
+        companyId={selectedCompanyId}
+        initialTab={selectedCompanyTab}
+        onClose={() => { setSelectedCompanyId(null); setSelectedCompanyTab('overview'); }}
+      />
       <AdminCompanyCredentialsModal companyId={credsCompanyId} onClose={() => setCredsCompanyId(null)} />
       <MasterAuthModal
         open={!!masterGate}
@@ -1725,6 +1924,22 @@ export const AdminMonetizationPage: React.FC = () => {
   const { toast } = useToast();
   const q = useQuery({ queryKey: ['adm-monetization'], queryFn: () => api.get('/admin/monetization') });
   const txQ = useQuery({ queryKey: ['adm-txns'], queryFn: () => api.get('/admin/transactions') });
+  const catalogQ = useQuery({ queryKey: ['pricing-catalog'], queryFn: () => api.get('/licenses/pricing-catalog') });
+  const [catalogDraft, setCatalogDraft] = useState<any[] | null>(null);
+  const liveCatalog: any[] = catalogDraft || catalogQ.data?.data || [];
+  const saveCatalogMut = useMutation({
+    mutationFn: () => api.put('/licenses/pricing-catalog', { tiers: liveCatalog }),
+    onSuccess: (r: any) => {
+      toast(r?.message || 'Quarterly & annual pricing synced across all payment modules!', 'success');
+      setCatalogDraft(null);
+      qc.invalidateQueries({ queryKey: ['pricing-catalog'] });
+    },
+    onError: (e: any) => toast(e?.message || 'Failed to save pricing catalog', 'error'),
+  });
+  const updateTierField = (idx: number, field: string, value: any) => {
+    const next = liveCatalog.map((t, i) => (i === idx ? { ...t, [field]: value } : t));
+    setCatalogDraft(next);
+  };
   const [couponCode, setCouponCode] = useState('');
   const [couponVal, setCouponVal] = useState(15);
   const [hoveredPlanId, setHoveredPlanId] = useState<string | null>(null);
@@ -1771,6 +1986,109 @@ export const AdminMonetizationPage: React.FC = () => {
   return (
     <div className="space-y-6">
       <PageHeader eyebrow="Revenue Engine" title="Monetization Console (Models A, B, C & D)" subtitle="Independently enable, disable, and combine all four business models without redeployment." />
+
+      {/* Single Source of Truth: Quarterly & Annual Pricing Catalog */}
+      <Card className="space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h3 className="font-extrabold text-sm">Monthly, Quarterly, Half-Yearly &amp; Annual Pricing (+ 18% GST)</h3>
+            <p className="text-[11px]" style={{ color: 'var(--hs-muted)' }}>
+              All base prices are exclusive of GST (+ 18% GST applied at checkout). Synced live to <code>/onboard</code>, Master Admin Onboarding &amp; Payment Verification.
+            </p>
+          </div>
+          <Button variant="saffron" size="sm" disabled={saveCatalogMut.isPending || !liveCatalog.length} onClick={() => saveCatalogMut.mutate()}>
+            {saveCatalogMut.isPending ? 'Saving...' : 'Save & Sync All Modules'}
+          </Button>
+        </div>
+        <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-4">
+          {liveCatalog.map((tier: any, idx: number) => {
+            const mEqAnnual = Number(tier.monthly_price_inr || 0) * 12;
+            const annualSavePct = mEqAnnual > 0 ? Math.max(0, Math.round((1 - Number(tier.annual_price_inr || 0) / mEqAnnual) * 100)) : 0;
+            return (
+              <div
+                key={tier.id}
+                className="p-4 rounded-2xl border space-y-3"
+                style={{
+                  backgroundColor: 'var(--hs-surface-alt)',
+                  borderColor: tier.recommended ? 'var(--hs-saffron)' : 'var(--hs-border)',
+                }}
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <div>
+                    <div className="font-extrabold text-sm">{tier.name}</div>
+                    <div className="text-[10.5px]" style={{ color: 'var(--hs-muted)' }}>{tier.plan_name}</div>
+                  </div>
+                  {annualSavePct > 0 && <Badge tone="jade">Save {annualSavePct}%/yr</Badge>}
+                </div>
+                <div>
+                  <Badge tone="jade">
+                    ATS + HRMS · {tier.max_employees === -1 || tier.id === 'company_enterprise' ? 'Unlimited Employees' : `Up to ${tier.max_employees ?? (tier.id === 'company_starter' ? 20 : 100)} Employees`}
+                  </Badge>
+                </div>
+                <div className="grid grid-cols-2 gap-2.5">
+                  <Input
+                    label="Monthly (₹ / 30d)"
+                    type="number"
+                    value={tier.monthly_price_inr ?? 0}
+                    onChange={(e) => updateTierField(idx, 'monthly_price_inr', Number(e.target.value))}
+                  />
+                  <Input
+                    label="Quarterly (₹ / 90d)"
+                    type="number"
+                    value={tier.quarterly_price_inr}
+                    onChange={(e) => updateTierField(idx, 'quarterly_price_inr', Number(e.target.value))}
+                  />
+                  <Input
+                    label="Half-Yearly (₹ / 180d)"
+                    type="number"
+                    value={tier.half_yearly_price_inr ?? 0}
+                    onChange={(e) => updateTierField(idx, 'half_yearly_price_inr', Number(e.target.value))}
+                  />
+                  <Input
+                    label="Annual (₹ / 365d)"
+                    type="number"
+                    value={tier.annual_price_inr}
+                    onChange={(e) => updateTierField(idx, 'annual_price_inr', Number(e.target.value))}
+                  />
+                  <Input
+                    label="Seats (-1 = ∞)"
+                    type="number"
+                    value={tier.seats}
+                    onChange={(e) => updateTierField(idx, 'seats', Number(e.target.value))}
+                  />
+                  <Input
+                    label="Jobs (-1 = ∞)"
+                    type="number"
+                    value={tier.jobs}
+                    onChange={(e) => updateTierField(idx, 'jobs', Number(e.target.value))}
+                  />
+                  <div className="col-span-2">
+                    <Input
+                      label="HRMS Max Employees (-1 = Unlimited)"
+                      type="number"
+                      value={tier.max_employees ?? (tier.id === 'company_starter' ? 20 : tier.id === 'company_enterprise' ? -1 : 100)}
+                      onChange={(e) => updateTierField(idx, 'max_employees', Number(e.target.value))}
+                    />
+                  </div>
+                </div>
+                {Array.isArray(tier.features) && tier.features.length > 0 && (
+                  <ul className="pt-2.5 border-t space-y-1 text-[11px]" style={{ borderColor: 'var(--hs-border)' }}>
+                    {tier.features.map((ft: any) => (
+                      <li key={ft.label} className={`flex items-start gap-1.5 ${ft.included ? 'font-semibold' : 'opacity-45 line-through'}`}>
+                        <span className={ft.included ? 'text-emerald-600 font-black' : 'text-rose-500 font-black'}>
+                          {ft.included ? '✓' : '✕'}
+                        </span>
+                        <span>{ft.label}</span>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+            );
+          })}
+        </div>
+      </Card>
+
       {cfg && (
         <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-4">
           {[
@@ -2124,34 +2442,20 @@ export const AdminGovernancePage: React.FC<{ section: 'roles' | 'audit' | 'suppo
     );
   }
 
+  if (section === 'cms') {
+    return <AdminCmsPanel data={d} onChanged={() => qc.invalidateQueries({ queryKey: ['adm-cms'] })} />;
+  }
+
   if (section === 'taxonomy') {
-    return (
-      <div className="space-y-6">
-        <PageHeader title="Categories, Skills & Locations Taxonomy" />
-        <Card className="flex gap-3 max-w-md"><Input placeholder="New skill name..." value={skillName} onChange={(e) => setSkillName(e.target.value)} /><Button variant="saffron" onClick={async () => { if (!skillName) return; await api.post('/admin/taxonomy/skills', { name: skillName }); setSkillName(''); toast('Skill added', 'success'); qc.invalidateQueries({ queryKey: ['adm-taxonomy'] }); }}>Add Skill</Button></Card>
-        <div className="grid md:grid-cols-3 gap-4">
-          <Card><h3 className="font-bold text-sm mb-2">Categories</h3><div className="flex flex-wrap gap-1.5">{(d?.categories || []).map((c: any) => <Badge key={c.id} tone="indigo">{c.name}</Badge>)}</div></Card>
-          <Card><h3 className="font-bold text-sm mb-2">Skills</h3><div className="flex flex-wrap gap-1.5">{(d?.skills || []).map((s: any) => <Badge key={s.id} tone="saffron">{s.name}</Badge>)}</div></Card>
-          <Card><h3 className="font-bold text-sm mb-2">Locations</h3><div className="flex flex-wrap gap-1.5">{(d?.locations || []).map((l: any) => <Badge key={l.id} tone="jade">{l.city}</Badge>)}</div></Card>
-        </div>
-      </div>
-    );
+    return <AdminTaxonomyPanel data={d} onChanged={() => qc.invalidateQueries({ queryKey: ['adm-taxonomy'] })} />;
+  }
+
+  if (section === 'settings') {
+    return <AdminSettingsPanel data={d} onChanged={() => qc.invalidateQueries({ queryKey: ['adm-settings'] })} />;
   }
 
   if (section === 'integrations') {
-    return (
-      <div className="space-y-6">
-        <PageHeader title="External Integrations" subtitle="Real credential detection for OAuth, payments, video conferencing, email, and WhatsApp." />
-        <div className="grid md:grid-cols-2 lg:grid-cols-3 gap-4">
-          {(d || []).map((i: any) => (
-            <Card key={i.id} className="space-y-2">
-              <div className="flex justify-between"><strong>{i.name}</strong><Badge tone={i.credentials_status === 'configured' ? 'jade' : 'saffron'}>{i.credentials_status.replace(/_/g, ' ')}</Badge></div>
-              <div className="text-[11px] font-mono-num" style={{ color: 'var(--hs-muted)' }}>Env: {(i.required_env_vars || []).join(', ')}</div>
-            </Card>
-          ))}
-        </div>
-      </div>
-    );
+    return <AdminIntegrationsPanel rows={d || []} onChanged={() => qc.invalidateQueries({ queryKey: ['adm-integrations'] })} />;
   }
 
   return (
@@ -2162,6 +2466,226 @@ export const AdminGovernancePage: React.FC<{ section: 'roles' | 'audit' | 'suppo
       </Card>
 
 
+    </div>
+  );
+};
+
+const isSecretEnvKey = (key: string) => /SECRET|KEY|TOKEN|PASSWORD|PASS|SID/i.test(key);
+
+const AdminIntegrationsPanel: React.FC<{ rows: any[]; onChanged: () => void }> = ({ rows, onChanged }) => {
+  const { toast } = useToast();
+  const [editing, setEditing] = useState<any | null>(null);
+  const [values, setValues] = useState<Record<string, string>>({});
+  const [isEnabled, setIsEnabled] = useState(false);
+  const [revealed, setRevealed] = useState<Record<string, boolean>>({});
+  const [saving, setSaving] = useState(false);
+
+  const openEditor = (item: any) => {
+    setEditing(item);
+    setValues({});
+    setRevealed({});
+    setIsEnabled(Boolean(item.is_enabled));
+  };
+
+  const handleSave = async () => {
+    if (!editing) return;
+    setSaving(true);
+    try {
+      const r = await api.put(`/admin/integrations/${editing.id}`, {
+        is_enabled: isEnabled,
+        values,
+      });
+      toast(r?.message || `${editing.name} updated!`, 'success');
+      setEditing(null);
+      onChanged();
+    } catch (e: any) {
+      toast(e?.message || 'Failed to save integration values', 'error');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleClear = async () => {
+    if (!editing) return;
+    setSaving(true);
+    try {
+      const r = await api.del(`/admin/integrations/${editing.id}/values`);
+      toast(r?.message || 'Cleared saved values', 'info');
+      setEditing(null);
+      onChanged();
+    } catch (e: any) {
+      toast(e?.message || 'Failed to clear values', 'error');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const configuredCount = rows.filter((x) => x.credentials_status === 'configured').length;
+  const partialCount = rows.filter((x) => x.credentials_status === 'partial').length;
+  const missingCount = Math.max(0, rows.length - configuredCount - partialCount);
+
+  return (
+    <div className="space-y-6">
+      <PageHeader
+        title="External Integrations"
+        subtitle="Add and manage credentials for OAuth, payments, video conferencing, email, and WhatsApp."
+      />
+
+      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+        <Card className="p-4 flex items-center justify-between">
+          <div>
+            <div className="text-[10.5px] font-extrabold uppercase tracking-wider text-slate-500">Configured</div>
+            <div className="text-2xl font-black font-mono-num text-emerald-700">{configuredCount}</div>
+          </div>
+          <Badge tone="jade" dot>Ready</Badge>
+        </Card>
+        <Card className="p-4 flex items-center justify-between">
+          <div>
+            <div className="text-[10.5px] font-extrabold uppercase tracking-wider text-slate-500">Partial</div>
+            <div className="text-2xl font-black font-mono-num text-amber-700">{partialCount}</div>
+          </div>
+          <Badge tone="saffron" dot>Incomplete</Badge>
+        </Card>
+        <Card className="p-4 flex items-center justify-between">
+          <div>
+            <div className="text-[10.5px] font-extrabold uppercase tracking-wider text-slate-500">Missing Values</div>
+            <div className="text-2xl font-black font-mono-num text-rose-700">{missingCount}</div>
+          </div>
+          <Badge tone="rose" dot>Action</Badge>
+        </Card>
+      </div>
+
+      <div className="grid md:grid-cols-2 lg:grid-cols-3 gap-4">
+        {rows.map((i: any) => {
+          const keysInfo: any[] = Array.isArray(i.keys) && i.keys.length > 0
+            ? i.keys
+            : (i.required_env_vars || []).map((k: string) => ({ key: k, is_set: false, source: 'missing', masked_value: '' }));
+          const tone = i.credentials_status === 'configured' ? 'jade' : i.credentials_status === 'partial' ? 'saffron' : 'neutral';
+          return (
+            <Card key={i.id} className="p-4 flex flex-col justify-between gap-3">
+              <div className="space-y-2.5">
+                <div className="flex items-start justify-between gap-2">
+                  <div>
+                    <strong className="text-sm font-extrabold text-slate-900">{i.name}</strong>
+                    <div className="text-[10.5px] uppercase tracking-wider text-slate-400 font-bold mt-0.5">{i.category}</div>
+                  </div>
+                  <div className="flex flex-col items-end gap-1">
+                    <Badge tone={tone} dot>{String(i.credentials_status || 'missing_credentials').replace(/_/g, ' ')}</Badge>
+                    <span className={`text-[10px] font-bold ${i.is_enabled ? 'text-emerald-700' : 'text-slate-400'}`}>
+                      {i.is_enabled ? 'Enabled' : 'Disabled'}
+                    </span>
+                  </div>
+                </div>
+
+                <div className="space-y-1.5 pt-1 border-t" style={{ borderColor: 'var(--hs-border)' }}>
+                  {keysInfo.length === 0 ? (
+                    <div className="text-[11px] text-slate-400">No required keys defined.</div>
+                  ) : keysInfo.map((ki: any) => (
+                    <div key={ki.key} className="flex items-center justify-between gap-2 text-[11px]">
+                      <span className="font-mono-num text-slate-600 truncate" title={ki.key}>
+                        <span className={ki.is_set ? 'text-emerald-600 font-black mr-1' : 'text-slate-300 font-black mr-1'}>
+                          {ki.is_set ? '✓' : '○'}
+                        </span>
+                        {ki.key}
+                      </span>
+                      <span className="font-mono-num text-[10px] shrink-0 text-slate-400">
+                        {ki.is_set ? ki.masked_value : 'Not set'}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+
+              <div className="flex items-center justify-between gap-2 pt-2 border-t" style={{ borderColor: 'var(--hs-border)' }}>
+                <span className="text-[10px] text-slate-400">
+                  {i.values_set_count ?? 0}/{keysInfo.length} keys set
+                </span>
+                <Button size="sm" variant={i.credentials_status === 'configured' ? 'outline' : 'saffron'} onClick={() => openEditor(i)}>
+                  {i.credentials_status === 'configured' ? 'Edit Values' : 'Add Values'}
+                </Button>
+              </div>
+            </Card>
+          );
+        })}
+      </div>
+
+      {editing && (
+        <Modal
+          open={Boolean(editing)}
+          title={`Configure ${editing.name}`}
+          onClose={() => setEditing(null)}
+        >
+          <div className="space-y-3 text-xs">
+            <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 text-slate-600">
+              Enter credential values below. Existing saved secrets are masked — leave a field blank to keep its current value unchanged.
+            </div>
+
+            {(editing.keys && editing.keys.length > 0
+              ? editing.keys
+              : (editing.required_env_vars || []).map((k: string) => ({ key: k, is_set: false, source: 'missing', masked_value: '' }))
+            ).map((ki: any) => {
+              const secret = isSecretEnvKey(ki.key);
+              const showText = !secret || Boolean(revealed[ki.key]);
+              return (
+                <div key={ki.key} className="space-y-1">
+                  <div className="flex items-center justify-between gap-2">
+                    <label className="font-mono-num font-bold text-[11px] text-slate-800">{ki.key}</label>
+                    {ki.is_set && (
+                      <span className="text-[10px] font-bold text-emerald-700">
+                        Saved ({ki.source}): {ki.masked_value}
+                      </span>
+                    )}
+                  </div>
+                  <div className="flex gap-1.5">
+                    <input
+                      type={showText ? 'text' : 'password'}
+                      className="flex-1 px-3 py-2 rounded-xl border border-slate-200 text-xs font-mono-num bg-white outline-none focus:border-indigo-400"
+                      placeholder={ki.is_set ? 'Leave blank to keep saved value' : `Enter ${ki.key}`}
+                      value={values[ki.key] || ''}
+                      onChange={(e) => setValues((prev) => ({ ...prev, [ki.key]: e.target.value }))}
+                    />
+                    {secret && (
+                      <button
+                        type="button"
+                        onClick={() => setRevealed((prev) => ({ ...prev, [ki.key]: !prev[ki.key] }))}
+                        className="px-2.5 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-slate-600"
+                        title={showText ? 'Hide' : 'Show'}
+                      >
+                        {showText ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+                      </button>
+                    )}
+                  </div>
+                </div>
+              );
+            })}
+
+            <label className="flex items-center gap-2 pt-1 font-bold text-slate-800 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={isEnabled}
+                onChange={(e) => setIsEnabled(e.target.checked)}
+              />
+              Enable {editing.name} integration
+            </label>
+
+            <div className="flex flex-wrap items-center justify-between gap-2 pt-3 border-t border-slate-200">
+              <div>
+                {(editing.values_set_count || 0) > 0 && (
+                  <Button size="sm" variant="outline" className="!text-rose-700 !border-rose-200 hover:!bg-rose-50" disabled={saving} onClick={handleClear}>
+                    Clear Saved Values
+                  </Button>
+                )}
+              </div>
+              <div className="flex items-center gap-2">
+                <Button size="sm" variant="outline" onClick={() => setEditing(null)}>Cancel</Button>
+                <Button size="sm" variant="saffron" loading={saving} onClick={handleSave}>
+                  Save Values
+                </Button>
+              </div>
+            </div>
+          </div>
+        </Modal>
+      )}
     </div>
   );
 };

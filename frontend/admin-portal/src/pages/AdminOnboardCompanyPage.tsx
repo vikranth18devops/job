@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import {
@@ -84,6 +84,15 @@ export const AdminOnboardCompanyPage: React.FC = () => {
   const [masterGate, setMasterGate] = useState<{ label: string; run: () => void } | null>(null);
   const [createdResult, setCreatedResult] = useState<any | null>(null);
 
+  const [liveTiers, setLiveTiers] = useState<any[]>(TIER_CARDS);
+  useEffect(() => {
+    api.get('/licenses/pricing-catalog')
+      .then((r) => {
+        if (Array.isArray(r?.data) && r.data.length > 0) setLiveTiers(r.data);
+      })
+      .catch(() => {});
+  }, []);
+
   const [ob, setOb] = useState({
     company_name: '',
     company_code: '',
@@ -114,11 +123,12 @@ export const AdminOnboardCompanyPage: React.FC = () => {
     verify_immediately: false,
     issue_license: false,
     license_tier: 'company_growth',
+    billing_cycle: 'quarterly' as 'monthly' | 'quarterly' | 'half_yearly' | 'annual',
     max_recruiter_seats: 15,
     max_active_jobs: 40,
-    validity_days: 365,
+    validity_days: 90,
     payment_method: 'upi',
-    payment_amount_inr: 59999,
+    payment_amount_inr: 16999,
     payment_reference: '',
     payment_payer: '',
   });
@@ -692,9 +702,52 @@ export const AdminOnboardCompanyPage: React.FC = () => {
 
               {(
                 <div className="space-y-4">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-xs font-extrabold uppercase tracking-wider" style={{ color: 'var(--hs-muted)' }}>Billing Cycle</span>
+                    <div className="inline-flex flex-wrap gap-1 p-1 rounded-xl border" style={{ backgroundColor: 'var(--hs-surface-alt)', borderColor: 'var(--hs-border)' }}>
+                      {([
+                        { id: 'monthly', label: 'Monthly (30d)', pKey: 'monthly_price_inr', dKey: 'monthly_days', defAmt: 5999, defDays: 30 },
+                        { id: 'quarterly', label: 'Quarterly (90d)', pKey: 'quarterly_price_inr', dKey: 'quarterly_days', defAmt: 16999, defDays: 90 },
+                        { id: 'half_yearly', label: 'Half-Yearly (180d)', pKey: 'half_yearly_price_inr', dKey: 'half_yearly_days', defAmt: 31999, defDays: 180 },
+                        { id: 'annual', label: 'Annual (365d)', pKey: 'annual_price_inr', dKey: 'annual_days', defAmt: 59999, defDays: 365 },
+                      ] as const).map((cyc) => {
+                        const sel = ob.billing_cycle === cyc.id;
+                        return (
+                          <button
+                            key={cyc.id}
+                            type="button"
+                            onClick={() => {
+                              const t = liveTiers.find((x) => x.id === ob.license_tier) || liveTiers[1] || liveTiers[0];
+                              const amt = Number(t?.[cyc.pKey] ?? cyc.defAmt);
+                              const days = Number(t?.[cyc.dKey] ?? cyc.defDays);
+                              setOb((prev) => ({ ...prev, billing_cycle: cyc.id, validity_days: days, payment_amount_inr: amt }));
+                            }}
+                            className={`px-3 py-1.5 rounded-lg text-[11px] font-extrabold transition ${sel ? 'bg-sky-600 text-white shadow-sm' : 'opacity-70 hover:opacity-100'}`}
+                          >
+                            {cyc.label}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
                   <div className="grid sm:grid-cols-3 gap-3">
-                    {TIER_CARDS.map((t) => {
+                    {liveTiers.map((t) => {
                       const active = ob.license_tier === t.id;
+                      const amt = ob.billing_cycle === 'monthly'
+                        ? Number(t.monthly_price_inr ?? 5999)
+                        : ob.billing_cycle === 'quarterly'
+                          ? Number(t.quarterly_price_inr ?? 16999)
+                          : ob.billing_cycle === 'half_yearly'
+                            ? Number(t.half_yearly_price_inr ?? 31999)
+                            : Number(t.annual_price_inr ?? 59999);
+                      const days = ob.billing_cycle === 'monthly'
+                        ? Number(t.monthly_days ?? 30)
+                        : ob.billing_cycle === 'quarterly'
+                          ? Number(t.quarterly_days ?? 90)
+                          : ob.billing_cycle === 'half_yearly'
+                            ? Number(t.half_yearly_days ?? 180)
+                            : Number(t.annual_days ?? 365);
+                      const unit = ob.billing_cycle === 'monthly' ? 'mo' : ob.billing_cycle === 'quarterly' ? 'qtr' : ob.billing_cycle === 'half_yearly' ? '6mo' : 'yr';
                       return (
                         <button
                           key={t.id}
@@ -704,8 +757,8 @@ export const AdminOnboardCompanyPage: React.FC = () => {
                             license_tier: t.id,
                             max_recruiter_seats: t.seats,
                             max_active_jobs: t.jobs,
-                            validity_days: t.days,
-                            payment_amount_inr: t.id === 'company_enterprise' ? 149999 : t.id === 'company_starter' ? 24999 : 59999,
+                            validity_days: days,
+                            payment_amount_inr: amt,
                           })}
                           className="text-left p-4 rounded-2xl border-2 transition space-y-2"
                           style={{
@@ -719,10 +772,32 @@ export const AdminOnboardCompanyPage: React.FC = () => {
                               {t.badge}
                             </span>
                           </div>
+                          <div className="text-lg font-black font-mono-num">
+                            ₹{amt.toLocaleString('en-IN')}
+                            <span className="text-[10.5px] font-semibold opacity-70">/{unit}</span>
+                            <span className="block text-[10px] font-bold text-amber-700">+ 18% GST (Total: ₹{Math.round(amt * 1.18).toLocaleString('en-IN')})</span>
+                          </div>
                           <p className="text-[11px]" style={{ color: 'var(--hs-muted)' }}>{t.desc}</p>
+                          {Array.isArray(t.features) && t.features.length > 0 && (
+                            <ul className="pt-2 border-t space-y-1 text-[10.5px]" style={{ borderColor: 'var(--hs-border)' }}>
+                              {t.features.map((ft: any) => (
+                                <li key={ft.label} className={`flex items-start gap-1.5 ${ft.included ? 'font-semibold' : 'opacity-45 line-through'}`}>
+                                  <span className={ft.included ? 'text-emerald-600 font-black' : 'text-rose-500 font-black'}>
+                                    {ft.included ? '✓' : '✕'}
+                                  </span>
+                                  <span>{ft.label}</span>
+                                </li>
+                              ))}
+                            </ul>
+                          )}
                           <div className="pt-2 border-t text-[11px] font-mono-num space-y-0.5" style={{ borderColor: 'var(--hs-border)' }}>
                             <div>Seats: <strong>{t.seats === -1 ? 'Unlimited' : t.seats}</strong></div>
                             <div>Jobs: <strong>{t.jobs === -1 ? 'Unlimited' : t.jobs}</strong></div>
+                            <div className="pt-1 font-sans">
+                              <span className="inline-flex text-[10px] font-extrabold px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-700">
+                                ATS + HRMS · {t.max_employees === -1 || t.id === 'company_enterprise' ? 'Unlimited Employees' : `Up to ${t.max_employees ?? (t.id === 'company_starter' ? 20 : 100)} Employees`}
+                              </span>
+                            </div>
                           </div>
                         </button>
                       );

@@ -132,9 +132,9 @@ export const MarketplaceExplorerSections: React.FC = () => {
   return (
     <div className="space-y-10 pt-2">
       {/* ── 1. OPEN OPPORTUNITIES (Refine Jobs rail + Cards/Rows/Table + Pagination) ── */}
-      <section id="dash-listings" className="grid lg:grid-cols-12 gap-6 items-start scroll-mt-20">
+      <section id="dash-listings" className="grid grid-cols-1 lg:grid-cols-12 gap-4 sm:gap-6 items-start scroll-mt-20 min-w-0">
         {/* Left Sticky Facet Filter Rail */}
-        <aside className="lg:col-span-3 lg:sticky lg:top-24">
+        <aside className="lg:col-span-3 lg:sticky lg:top-24 min-w-0 w-full">
           <Card className="p-5 space-y-5">
             <div className="flex items-center justify-between">
               <h3 className="font-bold text-sm inline-flex items-center gap-2" style={{ color: 'var(--hs-ink)' }}>

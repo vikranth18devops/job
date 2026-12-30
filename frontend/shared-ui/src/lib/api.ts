@@ -29,6 +29,7 @@ export interface CompanyIdentity {
   license_status?: string | null;
   license_tier?: string | null;
   user_license_key?: string | null;
+  tab_overrides?: Record<string, boolean>;
 }
 
 export interface AuthUser {

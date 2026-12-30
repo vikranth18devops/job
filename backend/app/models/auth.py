@@ -16,7 +16,7 @@ class User(Base, TimestampMixin, SoftDeleteMixin):
 
     id: Mapped[str] = mapped_column(GUID(), primary_key=True, default=new_uuid)
     email: Mapped[str] = mapped_column(String(255), unique=True, index=True, nullable=False)
-    mobile: Mapped[str | None] = mapped_column(String(32), unique=True, index=True, nullable=True)
+    mobile: Mapped[str | None] = mapped_column(String(32), unique=False, index=True, nullable=True)
     full_name: Mapped[str] = mapped_column(String(200), nullable=False)
     password_hash: Mapped[str | None] = mapped_column(String(255), nullable=True)
     avatar_url: Mapped[str | None] = mapped_column(String(500), nullable=True)

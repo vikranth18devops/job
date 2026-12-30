@@ -7,6 +7,8 @@ import '@hiresphere/shared-ui/styles/theme.css';
 import App from './App';
 
 const qc = new QueryClient({ defaultOptions: { queries: { retry: 1, refetchOnWindowFocus: false } } });
+const tenantMatch = window.location.pathname.match(/^(\/c\/[^/]+)/);
+const routerBasename = tenantMatch ? tenantMatch[1] : import.meta.env.BASE_URL;
 
 ReactDOM.createRoot(document.getElementById('root')!).render(
   <React.StrictMode>
@@ -14,7 +16,7 @@ ReactDOM.createRoot(document.getElementById('root')!).render(
       <ThemeProvider>
         <ToastProvider>
           <AuthProvider>
-            <BrowserRouter basename={import.meta.env.BASE_URL}>
+            <BrowserRouter basename={routerBasename}>
               <App />
             </BrowserRouter>
           </AuthProvider>

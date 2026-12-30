@@ -112,16 +112,16 @@ export const CandidateShell: React.FC<{ unreadCount?: number; children: React.Re
   ].filter((l) => isTabOn(l.key));
 
   const studioLinks = [
-    { key: 'home', to: '/', label: 'Home Hub', icon: <Home className="w-3.5 h-3.5" />, badge: 0 },
+    { key: 'home', to: '/', label: 'Home Hub', icon: <span className="w-5 h-5 rounded-md bg-blue-500/15 text-blue-600 flex items-center justify-center"><Home className="w-3 h-3" /></span>, badge: 0 },
     ...(hasOfferOrOnboarding
-      ? [{ key: 'onboarding', to: '/onboarding', label: 'Onboarding & Docs', icon: <ShieldAlert className="w-3.5 h-3.5" />, badge: onboardingActionCount }]
+      ? [{ key: 'onboarding', to: '/onboarding', label: 'Onboarding & Docs', icon: <span className="w-5 h-5 rounded-md bg-emerald-500/15 text-emerald-600 flex items-center justify-center"><ShieldAlert className="w-3 h-3" /></span>, badge: onboardingActionCount }]
       : []),
-    { key: 'profile', to: '/profile', label: 'My Profile', icon: <User className="w-3.5 h-3.5" />, badge: 0 },
-    { key: 'resumes', to: '/resumes', label: 'Resumes', icon: <FileText className="w-3.5 h-3.5" />, badge: 0 },
-    { key: 'interviews', to: '/interviews', label: 'Interviews', icon: <Calendar className="w-3.5 h-3.5" />, badge: 0 },
-    { key: 'assessments', to: '/assessments', label: 'Assessments', icon: <ClipboardCheck className="w-3.5 h-3.5" />, badge: 0 },
-    { key: 'resources', to: '/resources', label: 'Career Hub', icon: <Compass className="w-3.5 h-3.5" />, badge: 0 },
-    { key: 'settings', to: '/settings', label: 'Privacy & MFA', icon: <Settings className="w-3.5 h-3.5" />, badge: 0 },
+    { key: 'profile', to: '/profile', label: 'My Profile', icon: <span className="w-5 h-5 rounded-md bg-indigo-500/15 text-indigo-600 flex items-center justify-center"><User className="w-3 h-3" /></span>, badge: 0 },
+    { key: 'resumes', to: '/resumes', label: 'Resumes', icon: <span className="w-5 h-5 rounded-md bg-orange-500/15 text-orange-600 flex items-center justify-center"><FileText className="w-3 h-3" /></span>, badge: 0 },
+    { key: 'interviews', to: '/interviews', label: 'Interviews', icon: <span className="w-5 h-5 rounded-md bg-violet-500/15 text-violet-600 flex items-center justify-center"><Calendar className="w-3 h-3" /></span>, badge: 0 },
+    { key: 'assessments', to: '/assessments', label: 'Assessments', icon: <span className="w-5 h-5 rounded-md bg-teal-500/15 text-teal-600 flex items-center justify-center"><ClipboardCheck className="w-3 h-3" /></span>, badge: 0 },
+    { key: 'resources', to: '/resources', label: 'Career Hub', icon: <span className="w-5 h-5 rounded-md bg-pink-500/15 text-pink-600 flex items-center justify-center"><Compass className="w-3 h-3" /></span>, badge: 0 },
+    { key: 'settings', to: '/settings', label: 'Privacy & MFA', icon: <span className="w-5 h-5 rounded-md bg-amber-500/15 text-amber-600 flex items-center justify-center"><Settings className="w-3 h-3" /></span>, badge: 0 },
   ].filter((l) => l.key === 'home' || isTabOn(l.key));
 
   const mobileTabs = [
@@ -147,14 +147,14 @@ export const CandidateShell: React.FC<{ unreadCount?: number; children: React.Re
   };
 
   return (
-    <div className="min-h-screen flex flex-col pb-20 md:pb-6" style={{ color: 'var(--hs-ink)' }}>
+    <div className="min-h-screen w-full max-w-full overflow-x-clip flex flex-col pb-24 md:pb-6" style={{ color: 'var(--hs-ink)' }}>
       {/* Primary Consumer Marketplace Header */}
       <header
-        className="sticky top-0 z-30 border-b backdrop-blur-xl no-print"
+        className="sticky top-0 z-30 border-b backdrop-blur-xl no-print w-full"
         style={{ backgroundColor: 'color-mix(in srgb, var(--hs-surface) 92%, transparent)', borderColor: 'var(--hs-border)' }}
       >
-        <div className="max-w-[1380px] mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-4">
-          <div className="flex items-center gap-6 shrink-0">
+        <div className="max-w-[1380px] mx-auto px-3 sm:px-6 h-14 sm:h-16 flex items-center justify-between gap-2 sm:gap-4 min-w-0">
+          <div className="flex items-center gap-3 sm:gap-6 min-w-0 shrink-0">
             <button onClick={() => nav('/')} className="text-left">
               <HireSphereLogo size={30} subtitle="Careers · Free" />
             </button>
@@ -203,11 +203,21 @@ export const CandidateShell: React.FC<{ unreadCount?: number; children: React.Re
             </span>
           </form>
 
-          <div className="flex items-center gap-2 shrink-0">
+          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => nav('/jobs')}
+              className="md:hidden w-8 h-8 rounded-full border flex items-center justify-center hover:opacity-80 transition"
+              style={{ backgroundColor: 'var(--hs-surface-solid)', borderColor: 'var(--hs-border)', color: 'var(--hs-ink)' }}
+              title="Search jobs"
+              aria-label="Search jobs"
+            >
+              <Search className="w-3.5 h-3.5" />
+            </button>
             <button
               type="button"
               onClick={() => setThemeOpen(true)}
-              className="w-9 h-9 rounded-full border flex items-center justify-center hover:opacity-80 transition"
+              className="w-8 h-8 sm:w-9 sm:h-9 rounded-full border flex items-center justify-center hover:opacity-80 transition"
               style={{ backgroundColor: 'var(--hs-surface-solid)', borderColor: 'var(--hs-border)', color: 'var(--hs-saffron)' }}
               title="Theme preferences"
               aria-label="Open theme preferences"
@@ -317,7 +327,7 @@ export const CandidateShell: React.FC<{ unreadCount?: number; children: React.Re
           className="border-b no-print"
           style={{ backgroundColor: 'var(--hs-saffron-soft)', borderColor: 'var(--hs-border)' }}
         >
-          <div className="max-w-[1380px] mx-auto px-4 sm:px-6 py-2 flex items-center justify-between gap-3 text-xs">
+          <div className="max-w-[1380px] mx-auto px-3 sm:px-6 py-2 flex flex-col sm:flex-row sm:items-center justify-between gap-1.5 sm:gap-3 text-xs">
             <div className="flex items-center gap-2 flex-wrap">
               <strong style={{ color: 'var(--hs-ink)' }}>You can browse all jobs right away!</strong>
               <span style={{ color: 'var(--hs-muted)' }}>
@@ -340,7 +350,7 @@ export const CandidateShell: React.FC<{ unreadCount?: number; children: React.Re
         </div>
       )}
 
-      <main className="flex-1 max-w-[1380px] w-full mx-auto px-4 sm:px-6 py-6 hs-animate-page">
+      <main className="flex-1 max-w-[1380px] w-full min-w-0 mx-auto px-3 py-4 sm:px-6 sm:py-6 overflow-x-clip hs-animate-page">
         {isCurrentRouteDisabled ? (
           <div className="hs-card p-10 text-center max-w-lg mx-auto my-8 space-y-3">
             <ShieldAlert className="w-10 h-10 mx-auto" style={{ color: 'var(--hs-saffron)' }} />
@@ -391,7 +401,7 @@ export const CandidateShell: React.FC<{ unreadCount?: number; children: React.Re
 
       {/* Mobile Native-Feel Bottom Tab Bar */}
       <nav
-        className="md:hidden fixed bottom-0 inset-x-0 z-30 border-t backdrop-blur-xl px-2 py-1.5 flex justify-around no-print"
+        className="md:hidden fixed bottom-0 inset-x-0 z-30 border-t backdrop-blur-xl px-1 pt-1.5 pb-[max(0.45rem,env(safe-area-inset-bottom))] flex items-center justify-around gap-0.5 no-print"
         style={{ backgroundColor: 'color-mix(in srgb, var(--hs-surface-solid) 95%, transparent)', borderColor: 'var(--hs-border)' }}
       >
         {mobileTabs.map((t) => (
@@ -399,11 +409,11 @@ export const CandidateShell: React.FC<{ unreadCount?: number; children: React.Re
             key={t.to}
             to={t.to}
             end={t.to === '/'}
-            className="flex flex-col items-center gap-0.5 px-3 py-1 rounded-xl text-[10px] font-semibold"
+            className="flex-1 min-w-0 flex flex-col items-center justify-center gap-0.5 px-1 py-1 rounded-xl text-[10px] font-semibold truncate"
             style={({ isActive }) => ({ color: isActive ? 'var(--hs-saffron)' : 'var(--hs-muted)' })}
           >
             {t.icon}
-            <span>{t.label}</span>
+            <span className="truncate max-w-full">{t.label}</span>
           </NavLink>
         ))}
       </nav>

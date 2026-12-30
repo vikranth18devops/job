@@ -152,6 +152,7 @@ class OnboardCompanyIn(BaseModel):
     verify_immediately: bool = True
     issue_license: bool = True
     license_tier: str = "company_growth"
+    billing_cycle: str = "annual"
     max_recruiter_seats: int = 10
     max_active_jobs: int = 30
     validity_days: int = 365
@@ -553,8 +554,21 @@ def admin_employers(auth: AuthContext = Depends(require_permission("admin:employ
             "ats_url": f"http://127.0.0.1:5194/c/{c.slug}",
             "hrms_url": f"http://127.0.0.1:5196/c/{c.slug}",
             "payment_status": pay_info.get("status") or ("confirmed" if active_lic else "awaiting_payment"),
+            "request_type": pay_info.get("request_type") or "onboarding",
+            "payment_method": pay_info.get("payment_method") or "",
             "payment_reference": pay_info.get("payment_reference") or "",
             "payment_confirmed_at": pay_info.get("confirmed_at"),
+            "requested_by": pay_info.get("requested_by") or "",
+            "requested_at": pay_info.get("requested_at"),
+            "rejection_reason": pay_info.get("rejection_reason") or "",
+            "selected_plan_tier": pay_info.get("tier") or (active_lic.tier if active_lic else "company_growth"),
+            "selected_plan_name": pay_info.get("plan_name") or (active_lic.plan_name if active_lic else "Growth Company License"),
+            "selected_billing_cycle": pay_info.get("billing_cycle") or (active_lic.billing_cycle if active_lic else "annual"),
+            "selected_amount_inr": int(pay_info.get("amount_inr") or 0),
+            "selected_validity_days": int(pay_info.get("validity_days") or 365),
+            "selected_coupon_code": pay_info.get("coupon_code") or "",
+            "selected_discount_inr": int(pay_info.get("discount_inr") or 0),
+            "selected_gst_inr": int(pay_info.get("gst_inr") or 0),
             "license_activated": c.id in act_map,
             "license_pending": c.id in pend_map,
             "license_activated_at": act_info.get("activated_at"),
@@ -589,6 +603,145 @@ def admin_employers(auth: AuthContext = Depends(require_permission("admin:employ
             "created_at": c.created_at.isoformat() if c.created_at else None,
         })
     return ok(items)
+
+
+EMPLOYER_PORTAL_TABS = [
+    {"to": "/", "label": "Dashboard", "group": "Overview", "tier": "starter"},
+    {"to": "/analytics", "label": "Analytics", "group": "Overview", "tier": "starter"},
+    {"to": "/jobs", "label": "Jobs", "group": "Hiring", "tier": "starter"},
+    {"to": "/jobs/new", "label": "Create Job", "group": "Hiring", "tier": "starter"},
+    {"to": "/applications", "label": "Applications", "group": "Hiring", "tier": "starter"},
+    {"to": "/referrals", "label": "Referral Applications", "group": "Hiring", "tier": "growth"},
+    {"to": "/pipeline", "label": "Pipeline Board", "group": "ATS Flow", "tier": "starter"},
+    {"to": "/candidates", "label": "Candidate Search", "group": "ATS Flow", "tier": "starter"},
+    {"to": "/screening", "label": "Screening & Interview", "group": "Evaluate", "tier": "starter"},
+    {"to": "/lifecycle-bgv", "label": "Onboarding & Docs", "group": "Evaluate", "tier": "starter"},
+    {"to": "/manual-onboard", "label": "Manual Onboard", "group": "Evaluate", "tier": "starter"},
+    {"to": "/bgv-control", "label": "BGV Control Tower", "group": "Evaluate", "tier": "growth"},
+    {"to": "/offers", "label": "Offers", "group": "Close", "tier": "growth"},
+    {"to": "/offer-templates", "label": "Templates", "group": "Close", "tier": "growth"},
+    {"to": "/onboarding", "label": "Onboarding", "group": "Close", "tier": "starter"},
+    {"to": "/licenses", "label": "Licenses", "group": "Workspace", "tier": "starter"},
+    {"to": "/billing", "label": "Billing", "group": "Workspace", "tier": "starter"},
+    {"to": "/company", "label": "Company Profile", "group": "Workspace", "tier": "starter"},
+    {"to": "/team", "label": "Team Management", "group": "Workspace", "tier": "starter"},
+    {"to": "/enterprise-hierarchy", "label": "Global Hierarchy", "group": "Workspace", "tier": "enterprise"},
+    {"to": "/department-teams", "label": "Departments & Access", "group": "Workspace", "tier": "enterprise"},
+    {"to": "/hrms", "label": "HRMS", "group": "Workspace", "tier": "starter"},
+    {"to": "/exits", "label": "Exit Formalities", "group": "Workspace", "tier": "enterprise"},
+    {"to": "/it-assets", "label": "IT & Assets", "group": "Workspace", "tier": "growth"},
+    {"to": "/facilities", "label": "Admin & Facilities", "group": "Workspace", "tier": "growth"},
+    {"to": "/finance", "label": "Finance & Payroll", "group": "Workspace", "tier": "enterprise"},
+    {"to": "/integrations", "label": "Integrations", "group": "Workspace", "tier": "growth"},
+    {"to": "/broadcast", "label": "Broadcast Hub", "group": "Workspace", "tier": "starter"},
+    {"to": "/recruiter-config", "label": "Recruiter Config", "group": "Workspace", "tier": "enterprise"},
+    {"to": "/configurations", "label": "Configurations", "group": "Workspace", "tier": "enterprise"},
+    {"to": "/settings", "label": "Settings", "group": "Workspace", "tier": "starter"},
+]
+
+
+def _tab_plan_default(tab_tier: str, company_tier: str) -> bool:
+    ct = (company_tier or "company_enterprise").lower()
+    if ct == "company_starter":
+        return tab_tier == "starter"
+    if ct == "company_growth":
+        return tab_tier in ("starter", "growth")
+    return True
+
+
+def _build_company_tabs_payload(db: Session, company: Company) -> dict:
+    active_lic = (
+        db.query(License)
+        .filter_by(company_id=company.id, license_type="company", status="active")
+        .order_by(License.issued_at.desc())
+        .first()
+    )
+    company_tier = (active_lic.tier if active_lic else "company_growth").lower()
+    ps = db.query(PlatformSetting).filter_by(key="company_tab_overrides").first()
+    all_overrides = (ps.value_json or {}) if ps and isinstance(ps.value_json, dict) else {}
+    comp_overrides = all_overrides.get(company.id) if isinstance(all_overrides.get(company.id), dict) else {}
+
+    tabs_out = []
+    for t in EMPLOYER_PORTAL_TABS:
+        route = t["to"]
+        plan_def = _tab_plan_default(t["tier"], company_tier)
+        ov = comp_overrides.get(route) if route in comp_overrides else None
+        effective = bool(ov) if isinstance(ov, bool) else plan_def
+        tabs_out.append({
+            "to": route,
+            "label": t["label"],
+            "group": t["group"],
+            "plan_tier": t["tier"],
+            "plan_default": plan_def,
+            "override": ov,
+            "enabled": effective,
+        })
+    return {
+        "company_id": company.id,
+        "company_name": company.name,
+        "license_tier": company_tier,
+        "plan_name": active_lic.plan_name if active_lic else "No Active License",
+        "overrides": comp_overrides,
+        "tabs": tabs_out,
+    }
+
+
+class CompanyTabsUpdateIn(BaseModel):
+    overrides: dict[str, Optional[bool]] = Field(default_factory=dict)
+
+
+@router.get("/employers/{company_id}/portal-tabs")
+def admin_get_company_portal_tabs(
+    company_id: str,
+    auth: AuthContext = Depends(require_permission("admin:employers")),
+    db: Session = Depends(get_db),
+):
+    company = db.query(Company).filter_by(id=company_id, is_deleted=False).first()
+    if not company:
+        raise AppError("Company not found", 404, "NOT_FOUND")
+    return ok(_build_company_tabs_payload(db, company))
+
+
+@router.put("/employers/{company_id}/portal-tabs")
+def admin_update_company_portal_tabs(
+    company_id: str,
+    payload: CompanyTabsUpdateIn,
+    auth: AuthContext = Depends(require_master_super_admin),
+    db: Session = Depends(get_db),
+):
+    from sqlalchemy.orm.attributes import flag_modified
+
+    company = db.query(Company).filter_by(id=company_id, is_deleted=False).first()
+    if not company:
+        raise AppError("Company not found", 404, "NOT_FOUND")
+
+    valid_routes = {t["to"] for t in EMPLOYER_PORTAL_TABS}
+    clean_overrides: dict[str, bool] = {}
+    for route, val in (payload.overrides or {}).items():
+        if route in valid_routes and isinstance(val, bool):
+            clean_overrides[route] = val
+
+    ps = db.query(PlatformSetting).filter_by(key="company_tab_overrides").first()
+    all_overrides = dict(ps.value_json or {}) if ps and isinstance(ps.value_json, dict) else {}
+    if clean_overrides:
+        all_overrides[company.id] = clean_overrides
+    else:
+        all_overrides.pop(company.id, None)
+
+    if ps:
+        ps.value_json = all_overrides
+        flag_modified(ps, "value_json")
+    else:
+        db.add(PlatformSetting(
+            key="company_tab_overrides",
+            category="licensing",
+            value_json=all_overrides,
+            description="Per-employer ATS portal tab enable/disable overrides managed by Master Admin",
+        ))
+
+    log_audit(db, "admin.company.portal_tabs_updated", "company", company.id, auth=auth, company_id=company.id, new_value={"overrides": clean_overrides})
+    db.commit()
+    return ok(_build_company_tabs_payload(db, company), f"Portal tab access updated for {company.name}!")
 
 
 @router.get("/employers/{company_id}")
@@ -849,7 +1002,7 @@ def admin_company_detail(company_id: str, auth: AuthContext = Depends(require_pe
             for j in comp_jobs[:15]
         ],
         "audit_logs": audit_logs,
-        "employer_login_url": _employer_login_url(),
+        "employer_login_url": _employer_login_url(c.slug),
         "department_access": __import__("app.employers.department_access", fromlist=["build_company_dept_access"]).build_company_dept_access(db, c.id),
         "hrms": __import__("app.employers.hrms", fromlist=["build_company_hrms"]).build_company_hrms(db, c.id),
         "enterprise_hierarchy": __import__("app.employers.enterprise_hierarchy", fromlist=["build_enterprise_hierarchy"]).build_enterprise_hierarchy(db, c.id),
@@ -1036,7 +1189,9 @@ def _get_company_member_user(db: Session, company_id: str, user_id: str) -> tupl
     return company, member, user
 
 
-def _employer_login_url() -> str:
+def _employer_login_url(slug: str | None = None) -> str:
+    if slug:
+        return f"http://127.0.0.1:5194/c/{slug}"
     origins = settings.cors_origins_list
     for o in origins:
         if "5194" in o:
@@ -1116,7 +1271,7 @@ def admin_get_company_credentials(
             "logo_url": company.logo_url,
             "brand_color": company.brand_color,
         },
-        "employer_login_url": _employer_login_url(),
+        "employer_login_url": _employer_login_url(company.slug),
         "smtp_configured": settings.is_smtp_configured,
         "accounts": accounts,
     })
@@ -1376,8 +1531,7 @@ def admin_onboard_company(
             if existing_mob.is_deleted or (existing_mob.user_type == "employer" and not active_mob_member):
                 existing_mob.mobile = None
                 db.flush()
-            else:
-                raise AppError("An account with this owner mobile number already exists", 409, "MOBILE_EXISTS")
+            # Multiple employer accounts may share the same mobile number.
     if len(payload.owner_password) < 8:
         raise AppError("Owner password must be at least 8 characters", 400, "WEAK_PASSWORD")
 
@@ -1476,18 +1630,22 @@ def admin_onboard_company(
     company.verified_at = None
     company.verified_by_id = None
 
+    from app.licensing.router import resolve_plan_price
     plan_tier = payload.license_tier or "company_growth"
-    plan_label = plan_tier.replace("company_", "").title() + " Company License"
-    default_amount = 149999 if plan_tier == "company_enterprise" else (24999 if plan_tier == "company_starter" else 59999)
+    billing_cycle = (getattr(payload, "billing_cycle", "annual") or "annual").strip().lower()
+    if billing_cycle not in ("monthly", "quarterly", "half_yearly", "annual"):
+        billing_cycle = "annual"
+    plan_label, default_amount, default_days = resolve_plan_price(db, plan_tier, billing_cycle)
 
     ps_pay = db.query(PlatformSetting).filter_by(key="company_onboarding_payments").first()
     pay_map = dict(ps_pay.value_json or {}) if ps_pay and isinstance(ps_pay.value_json, dict) else {}
     pay_map[company.id] = {
         "status": "awaiting_payment",
         "tier": plan_tier,
+        "billing_cycle": billing_cycle,
         "plan_name": plan_label,
         "amount_inr": default_amount,
-        "validity_days": int(payload.validity_days or 365),
+        "validity_days": default_days,
         "payment_reference": "",
         "confirmed_at": None,
         "confirmed_by": "",
@@ -1532,6 +1690,87 @@ class ConfirmPaymentIssueLicenseIn(BaseModel):
     max_active_jobs: int = Field(default=30, ge=-1)
 
 
+class SendOnboardingLinkIn(BaseModel):
+    client_email: EmailStr
+    company_name: Optional[str] = Field(default="", max_length=160)
+    contact_name: Optional[str] = Field(default="", max_length=120)
+    note: Optional[str] = Field(default="", max_length=500)
+
+
+@router.get("/employers/onboarding-links")
+def admin_list_onboarding_links(
+    auth: AuthContext = Depends(require_master_super_admin),
+    db: Session = Depends(get_db),
+):
+    ps = db.query(PlatformSetting).filter_by(key="employer_onboarding_invites").first()
+    inv_map = (ps.value_json or {}) if ps and isinstance(ps.value_json, dict) else {}
+    rows = sorted(inv_map.values(), key=lambda x: x.get("created_at") or "", reverse=True)
+    return ok(rows)
+
+
+@router.post("/employers/send-onboarding-link")
+def admin_send_onboarding_link(
+    payload: SendOnboardingLinkIn,
+    auth: AuthContext = Depends(require_master_super_admin),
+    db: Session = Depends(get_db),
+):
+    from sqlalchemy.orm.attributes import flag_modified
+    import secrets
+    token = secrets.token_urlsafe(18)
+    invite_url = f"http://127.0.0.1:5194/onboard/{token}"
+    now_iso = datetime.now(timezone.utc).isoformat()
+    clean_email = payload.client_email.strip().lower()
+    comp_name = (payload.company_name or "").strip()
+    contact = (payload.contact_name or "").strip()
+
+    ps = db.query(PlatformSetting).filter_by(key="employer_onboarding_invites").first()
+    inv_map = dict(ps.value_json or {}) if ps and isinstance(ps.value_json, dict) else {}
+    record = {
+        "token": token,
+        "invite_url": invite_url,
+        "client_email": clean_email,
+        "company_name": comp_name,
+        "contact_name": contact,
+        "note": (payload.note or "").strip(),
+        "status": "pending",
+        "sent_by": auth.user.full_name or auth.user.email,
+        "created_at": now_iso,
+        "submitted_at": None,
+    }
+    inv_map[token] = record
+    if ps:
+        ps.value_json = inv_map
+        flag_modified(ps, "value_json")
+    else:
+        db.add(PlatformSetting(
+            key="employer_onboarding_invites",
+            category="onboarding",
+            value_json=inv_map,
+            description="Master Admin generated client employer onboarding invite links",
+        ))
+
+    subject = f"Complete Your Company Onboarding on HireSphere{' — ' + comp_name if comp_name else ''}"
+    body = (
+        f"Hello {contact or 'Partner'},\n\n"
+        f"You are invited to onboard{(' ' + comp_name) if comp_name else ' your organization'} onto HireSphere Enterprise ATS & HRMS.\n\n"
+        f"Please complete your company details, owner account setup, and plan selection using this link:\n"
+        f"{invite_url}\n\n"
+        f"{('Note: ' + payload.note.strip() + chr(10) + chr(10)) if (payload.note or '').strip() else ''}"
+        f"Once our team confirms your payment, we will issue your License Key and send your dedicated ATS & HRMS login URLs with full module tutorials.\n\n"
+        f"Regards,\nHireSphere Onboarding Team"
+    )
+    email_sent = False
+    try:
+        from app.services.email_service import send_email
+        email_sent = bool(send_email(clean_email, subject, body))
+    except Exception:
+        email_sent = False
+
+    log_audit(db, "admin.employer.onboarding_link_sent", "platform_setting", token, auth=auth, new_value={"client_email": clean_email, "company_name": comp_name, "invite_url": invite_url, "email_sent": email_sent})
+    db.commit()
+    return ok({**record, "email_sent": email_sent}, f"Onboarding link generated for {clean_email}!")
+
+
 @router.post("/employers/{company_id}/confirm-payment-and-issue-license")
 def admin_confirm_payment_and_issue_license(
     company_id: str,
@@ -1553,23 +1792,164 @@ def admin_confirm_payment_and_issue_license(
 
     now = datetime.now(timezone.utc)
     now_iso = now.isoformat()
+
+    # Resolve live seat/job limits from pricing catalog
+    from app.licensing.router import get_pricing_catalog
+    catalog = get_pricing_catalog(db)
+    tier_cfg = next((t for t in catalog if t.get("id") == payload.tier), None)
+    seats_limit = int(tier_cfg.get("seats", payload.max_recruiter_seats)) if tier_cfg else payload.max_recruiter_seats
+    jobs_limit = int(tier_cfg.get("jobs", payload.max_active_jobs)) if tier_cfg else payload.max_active_jobs
+    plan_label = str(tier_cfg.get("plan_name") or payload.plan_name) if tier_cfg else payload.plan_name
+
+    # Read existing payment/upgrade state
+    ps_pay = db.query(PlatformSetting).filter_by(key="company_onboarding_payments").first()
+    pay_map = dict(ps_pay.value_json or {}) if ps_pay and isinstance(ps_pay.value_json, dict) else {}
+    existing_pay = dict(pay_map.get(company.id) or {})
+    billing_cycle = str(existing_pay.get("billing_cycle") or "annual")
+
+    active_existing = (
+        db.query(License)
+        .filter(
+            License.company_id == company.id,
+            License.license_type == "company",
+            License.status == "active",
+        )
+        .order_by(License.issued_at.desc())
+        .first()
+    )
+    is_upgrade_approval = bool(
+        active_existing
+        and (
+            existing_pay.get("status") == "awaiting_upgrade_payment"
+            or existing_pay.get("request_type") == "upgrade"
+        )
+    )
+
+    ats_url = f"http://127.0.0.1:5194/c/{company.slug}"
+    hrms_url = f"http://127.0.0.1:5196/c/{company.slug}"
+
+    if is_upgrade_approval and active_existing:
+        prev_tier = active_existing.tier
+        prev_plan_name = active_existing.plan_name
+        active_existing.tier = payload.tier
+        active_existing.plan_name = plan_label
+        active_existing.billing_cycle = billing_cycle
+        active_existing.max_recruiter_seats = seats_limit
+        active_existing.max_active_jobs = jobs_limit
+        active_existing.max_candidate_views = -1 if payload.tier == "company_enterprise" else 1500
+        active_existing.price_inr = payload.amount_inr
+        active_existing.expires_at = now + timedelta(days=payload.validity_days)
+        active_existing.notes = f"Upgraded from {prev_plan_name} after payment approval (Ref: {payload.payment_reference.strip()})"
+        license_key = active_existing.license_key
+
+        db.add(LicenseAuditEvent(
+            license_id=active_existing.id,
+            event_type="plan_upgraded",
+            actor_user_id=auth.user.id,
+            details={
+                "previous_tier": prev_tier,
+                "previous_plan_name": prev_plan_name,
+                "new_tier": payload.tier,
+                "new_plan_name": plan_label,
+                "billing_cycle": billing_cycle,
+                "payment_reference": payload.payment_reference.strip(),
+                "amount_inr": payload.amount_inr,
+            },
+        ))
+
+        company.verification_status = "verified"
+        if not company.verified_at:
+            company.verified_at = now
+            company.verified_by_id = auth.user.id
+
+        pay_map[company.id] = {
+            **existing_pay,
+            "status": "confirmed",
+            "request_type": "upgrade",
+            "previous_tier": prev_tier,
+            "previous_plan_name": prev_plan_name,
+            "tier": payload.tier,
+            "plan_name": plan_label,
+            "billing_cycle": billing_cycle,
+            "amount_inr": payload.amount_inr,
+            "validity_days": payload.validity_days,
+            "payment_reference": payload.payment_reference.strip(),
+            "confirmed_at": now_iso,
+            "confirmed_by": auth.user.full_name,
+            "approved_at": now_iso,
+            "approved_by": auth.user.full_name,
+            "license_key": license_key,
+            "rejection_reason": "",
+        }
+        if ps_pay:
+            ps_pay.value_json = pay_map
+            flag_modified(ps_pay, "value_json")
+        else:
+            db.add(PlatformSetting(key="company_onboarding_payments", category="billing", value_json=pay_map, description="Employer onboarding & upgrade payment confirmation gate"))
+
+        upgrade_body = (
+            f"Great news, {company.name}!\n\n"
+            f"Your plan upgrade payment (Ref: {payload.payment_reference.strip()} · ₹{payload.amount_inr:,}) has been verified and approved by Master Admin.\n\n"
+            f"• Previous Plan: {prev_plan_name}\n"
+            f"• New Active Plan: {plan_label} ({billing_cycle.replace('_', '-')})\n"
+            f"• Valid For: {payload.validity_days} days\n"
+            f"• Recruiter Seats: {'Unlimited' if seats_limit == -1 else seats_limit}\n"
+            f"• Active Jobs: {'Unlimited' if jobs_limit == -1 else jobs_limit}\n\n"
+            f"Your existing license key remains active — no re-activation required. All new features and limits are now unlocked inside your ATS & HRMS portals:\n"
+            f"• ATS Portal: {ats_url}\n"
+            f"• HRMS Portal: {hrms_url}\n"
+        )
+        notify_user(
+            db,
+            owner.id,
+            "employer_upgrade_approved",
+            f"Plan Upgrade Approved — {plan_label}",
+            upgrade_body,
+            "/billing",
+            send_email=True,
+            recipient_email=owner.email,
+        )
+        log_audit(db, "admin.plan_upgrade.approved", "company", company.id, auth=auth, company_id=company.id, new_value={"previous_tier": prev_tier, "new_tier": payload.tier, "amount_inr": payload.amount_inr, "payment_reference": payload.payment_reference.strip()})
+        db.commit()
+        return ok({
+            "company_id": company.id,
+            "upgrade_approved": True,
+            "license_key": license_key,
+            "license_key_masked": f"{license_key[:3]}{'•' * max(6, len(license_key) - 3)}",
+            "tier": payload.tier,
+            "plan_name": plan_label,
+            "payment_status": "confirmed",
+            "ats_url": ats_url,
+            "hrms_url": hrms_url,
+            "email_sent_to": owner.email,
+        }, f"Plan upgrade to {plan_label} approved! Both portals updated & owner notified ({owner.email}).")
+
     license_key = f"HS-LIC-{secrets.token_hex(2).upper()}-{secrets.token_hex(2).upper()}"
+
+    # Ensure only one active company license exists per company (revoke any prior active duplicates)
+    prior_active = db.query(License).filter(
+        License.company_id == company.id,
+        License.license_type == "company",
+        License.status == "active",
+    ).all()
+    for old_lic in prior_active:
+        old_lic.status = "revoked"
 
     lic = License(
         license_key=license_key,
         license_type="company",
         tier=payload.tier,
-        plan_name=payload.plan_name,
+        plan_name=plan_label,
         company_id=company.id,
         issued_by_id=auth.user.id,
-        max_recruiter_seats=payload.max_recruiter_seats,
-        max_active_jobs=payload.max_active_jobs,
+        max_recruiter_seats=seats_limit,
+        max_active_jobs=jobs_limit,
         price_inr=payload.amount_inr,
         status="active",
         issued_at=now,
         valid_from=now,
         expires_at=now + timedelta(days=payload.validity_days),
-        billing_cycle="annual",
+        billing_cycle=billing_cycle,
         max_candidate_views=-1 if payload.tier == "company_enterprise" else 1500,
         notes=f"Issued after payment confirmation (Ref: {payload.payment_reference.strip()})",
     )
@@ -1588,12 +1968,12 @@ def admin_confirm_payment_and_issue_license(
     company.verified_by_id = auth.user.id
 
     # Mark payment confirmed
-    ps_pay = db.query(PlatformSetting).filter_by(key="company_onboarding_payments").first()
-    pay_map = dict(ps_pay.value_json or {}) if ps_pay and isinstance(ps_pay.value_json, dict) else {}
     pay_map[company.id] = {
+        **existing_pay,
         "status": "confirmed",
         "tier": payload.tier,
-        "plan_name": payload.plan_name,
+        "plan_name": plan_label,
+        "billing_cycle": billing_cycle,
         "amount_inr": payload.amount_inr,
         "validity_days": payload.validity_days,
         "payment_reference": payload.payment_reference.strip(),
@@ -1622,8 +2002,17 @@ def admin_confirm_payment_and_issue_license(
     else:
         db.add(PlatformSetting(key="company_license_pending", category="licensing", value_json=pend_map, description="Newly onboarded companies awaiting first-login license key activation"))
 
-    ats_url = f"http://127.0.0.1:5194/c/{company.slug}"
-    hrms_url = f"http://127.0.0.1:5196/c/{company.slug}"
+    # Auto-provision standard departments, department admin logins, RBAC roles & org hierarchy
+    from app.employers.auto_provision import provision_company_departments_and_admins
+    dept_prov = provision_company_departments_and_admins(db, company, owner)
+    dept_lines = ""
+    if dept_prov.get("accounts_created"):
+        dept_lines = "\n=== DEPARTMENT ADMIN LOGINS & HIERARCHY ===\n"
+        for acc in dept_prov["accounts_created"]:
+            dept_lines += (
+                f"• {acc['department']} ({acc['title']} · role: {acc['role_code']}): "
+                f"{acc['email']} | Temp Password: {acc['temp_password']}\n"
+            )
 
     # Build complete Welcome + Login + Features + Module Tutorials email
     welcome_body = (
@@ -1635,7 +2024,8 @@ def admin_confirm_payment_and_issue_license(
         f"• Dedicated Employee HRMS Portal: {hrms_url}\n"
         f"• Owner Email: {owner.email}\n"
         f"• One-Time License Key (required on 1st login): {license_key}\n"
-        f"• Plan: {payload.plan_name} (Valid {payload.validity_days} days)\n\n"
+        f"• Plan: {payload.plan_name} (Valid {payload.validity_days} days)\n"
+        f"{dept_lines}\n"
         f"=== MODULE TUTORIALS & QUICK START ===\n"
         f"1. Jobs & Requisitions (/jobs/new): Post roles with No. of Openings, Job Level, Skills & Certifications.\n"
         f"2. Screening & Zoom Interviews (/screening): Screen candidates, schedule L1/L2/HR Zoom rounds & record feedback.\n"
@@ -1658,7 +2048,7 @@ def admin_confirm_payment_and_issue_license(
         recipient_email=owner.email,
     )
 
-    log_audit(db, "admin.payment.confirmed_license_issued", "company", company.id, auth=auth, company_id=company.id, new_value={"payment_reference": payload.payment_reference.strip(), "amount_inr": payload.amount_inr, "license_prefix": license_key[:3]})
+    log_audit(db, "admin.payment.confirmed_license_issued", "company", company.id, auth=auth, company_id=company.id, new_value={"payment_reference": payload.payment_reference.strip(), "amount_inr": payload.amount_inr, "license_prefix": license_key[:3], "departments_created": len(dept_prov.get("departments_created") or []), "dept_admins_created": len(dept_prov.get("accounts_created") or [])})
     db.commit()
     return ok({
         "company_id": company.id,
@@ -1668,7 +2058,65 @@ def admin_confirm_payment_and_issue_license(
         "ats_url": ats_url,
         "hrms_url": hrms_url,
         "email_sent_to": owner.email,
-    }, f"Payment confirmed! License issued & Welcome + Tutorials email sent to {owner.email}.")
+        "department_provisioning": dept_prov,
+    }, f"Payment confirmed! License issued, {len(dept_prov.get('accounts_created') or [])} department admin logins created & Welcome email sent to {owner.email}.")
+
+
+class RejectUpgradeIn(BaseModel):
+    reason: str = Field(default="Payment could not be verified. Please resubmit with valid UTR/reference.", max_length=500)
+
+
+@router.post("/employers/{company_id}/reject-upgrade")
+def admin_reject_company_upgrade(
+    company_id: str,
+    payload: RejectUpgradeIn,
+    auth: AuthContext = Depends(require_master_super_admin),
+    db: Session = Depends(get_db),
+):
+    """Master Admin rejects a pending plan upgrade request without disrupting the employer's existing active license."""
+    from sqlalchemy.orm.attributes import flag_modified
+    from app.core.deps import notify_user
+
+    company = db.query(Company).filter_by(id=company_id).first()
+    if not company:
+        raise AppError("Company not found", 404, "NOT_FOUND")
+    owner = db.query(User).filter_by(id=company.owner_user_id).first() if company.owner_user_id else None
+
+    ps_pay = db.query(PlatformSetting).filter_by(key="company_onboarding_payments").first()
+    pay_map = dict(ps_pay.value_json or {}) if ps_pay and isinstance(ps_pay.value_json, dict) else {}
+    existing = dict(pay_map.get(company.id) or {})
+    if existing.get("status") != "awaiting_upgrade_payment":
+        raise AppError("No pending upgrade request found for this company.", 400, "NO_PENDING_UPGRADE")
+
+    now_iso = datetime.now(timezone.utc).isoformat()
+    reason = (payload.reason or "Payment could not be verified.").strip()
+    pay_map[company.id] = {
+        **existing,
+        "status": "rejected",
+        "request_type": "upgrade",
+        "rejection_reason": reason,
+        "rejected_at": now_iso,
+        "rejected_by": auth.user.full_name,
+    }
+    if ps_pay:
+        ps_pay.value_json = pay_map
+        flag_modified(ps_pay, "value_json")
+
+    if owner:
+        notify_user(
+            db,
+            owner.id,
+            "employer_upgrade_rejected",
+            f"Plan Upgrade Request Declined — {company.name}",
+            f"Your upgrade request to {existing.get('plan_name') or existing.get('tier')} could not be approved.\nReason: {reason}\nYour current plan remains active. You can resubmit from Billing & Plans anytime.",
+            "/billing",
+            send_email=True,
+            recipient_email=owner.email,
+        )
+
+    log_audit(db, "admin.plan_upgrade.rejected", "company", company.id, auth=auth, company_id=company.id, new_value={"reason": reason, "requested_tier": existing.get("tier")})
+    db.commit()
+    return ok(pay_map[company.id], f"Upgrade request for {company.name} rejected and employer notified.")
 
 
 @router.post("/employers/{company_id}/license/regenerate")
@@ -1748,15 +2196,43 @@ def admin_verify_company(company_id: str, payload: VerifyCompanyIn, auth: AuthCo
     prev = c.verification_status
     c.verification_status = payload.decision
     c.verification_notes = payload.reason
+    dept_prov = None
     if payload.decision == "verified":
         c.verified_at = datetime.now(timezone.utc)
         c.verified_by_id = auth.user.id
+        owner = db.query(User).filter_by(id=c.owner_user_id).first() if c.owner_user_id else None
+        from app.employers.auto_provision import provision_company_departments_and_admins
+        dept_prov = provision_company_departments_and_admins(db, c, owner)
     db.add(CompanyVerificationHistory(company_id=c.id, previous_status=prev, new_status=payload.decision, actor_user_id=auth.user.id, reason=payload.reason))
     if c.owner_user_id:
-        notify_user(db, c.owner_user_id, "employer_verification", f"Company Verification: {payload.decision.title()}", payload.reason or f"{c.name} status updated to {payload.decision}.", "/company")
-    log_audit(db, f"admin.company.{payload.decision}", "company", c.id, auth=auth, company_id=c.id, previous_value={"status": prev}, new_value={"status": payload.decision, "reason": payload.reason})
+        extra = ""
+        if dept_prov and dept_prov.get("accounts_created"):
+            extra = "\n\nAuto-created Department Admin Logins:\n" + "\n".join(
+                f"• {a['department']} ({a['role_code']}): {a['email']} | Temp PW: {a['temp_password']}"
+                for a in dept_prov["accounts_created"]
+            )
+        notify_user(db, c.owner_user_id, "employer_verification", f"Company Verification: {payload.decision.title()}", (payload.reason or f"{c.name} status updated to {payload.decision}.") + extra, "/company")
+    log_audit(db, f"admin.company.{payload.decision}", "company", c.id, auth=auth, company_id=c.id, previous_value={"status": prev}, new_value={"status": payload.decision, "reason": payload.reason, "dept_admins_created": len((dept_prov or {}).get("accounts_created") or [])})
     db.commit()
-    return ok({"id": c.id, "verification_status": c.verification_status}, f"Company marked {payload.decision}")
+    return ok({"id": c.id, "verification_status": c.verification_status, "department_provisioning": dept_prov}, f"Company marked {payload.decision}" + (f" ({len(dept_prov['accounts_created'])} dept admin logins created)" if dept_prov and dept_prov.get("accounts_created") else ""))
+
+
+@router.post("/employers/{company_id}/provision-departments")
+def admin_provision_company_departments(
+    company_id: str,
+    auth: AuthContext = Depends(require_master_super_admin),
+    db: Session = Depends(get_db),
+):
+    """Manually trigger idempotent department, dept-admin login, RBAC & hierarchy provisioning for an employer."""
+    c = db.query(Company).filter_by(id=company_id, is_deleted=False).first()
+    if not c:
+        raise AppError("Company not found", 404, "NOT_FOUND")
+    owner = db.query(User).filter_by(id=c.owner_user_id).first() if c.owner_user_id else None
+    from app.employers.auto_provision import provision_company_departments_and_admins
+    dept_prov = provision_company_departments_and_admins(db, c, owner)
+    log_audit(db, "admin.company.departments_provisioned", "company", c.id, auth=auth, company_id=c.id, new_value={"departments_created": len(dept_prov["departments_created"]), "accounts_created": len(dept_prov["accounts_created"])})
+    db.commit()
+    return ok(dept_prov, f"Provisioned {len(dept_prov['departments_created'])} departments & {len(dept_prov['accounts_created'])} department admin logins for {c.name}!")
 
 
 @router.get("/jobs")
@@ -2019,52 +2495,201 @@ def admin_resolve_case(case_id: str, status: str = "action_taken", auth: AuthCon
     return ok({"id": m.id, "status": m.status}, "Moderation case updated")
 
 
+class CMSBannerIn(BaseModel):
+    id: Optional[str] = None
+    title: str = Field(..., min_length=2, max_length=200)
+    subtitle: Optional[str] = Field(default="", max_length=300)
+    cta_text: Optional[str] = Field(default="", max_length=80)
+    cta_url: Optional[str] = Field(default="", max_length=300)
+    portal: str = Field(default="candidate")
+    is_active: bool = True
+
+
+class LocationTaxonomyIn(BaseModel):
+    city: str = Field(..., min_length=2, max_length=120)
+    state: Optional[str] = Field(default="", max_length=120)
+    country: str = Field(default="India", max_length=80)
+
+
+class DeletionDecisionIn(BaseModel):
+    status: str = Field(..., pattern="^(pending|approved|rejected|completed)$")
+
+
 @router.get("/cms")
 def admin_cms(db: Session = Depends(get_db)):
     return ok({
-        "pages": [{"id": p.id, "slug": p.slug, "title": p.title, "content": p.content, "status": p.status} for p in db.query(CMSPage).all()],
-        "banners": [{"id": b.id, "title": b.title, "subtitle": b.subtitle, "portal": b.portal, "is_active": b.is_active} for b in db.query(Banner).all()],
+        "pages": [
+            {
+                "id": p.id,
+                "slug": p.slug,
+                "title": p.title,
+                "content": p.content,
+                "status": p.status,
+                "updated_at": p.updated_at.isoformat() if p.updated_at else None,
+            }
+            for p in db.query(CMSPage).order_by(CMSPage.updated_at.desc()).all()
+        ],
+        "banners": [
+            {
+                "id": b.id,
+                "title": b.title,
+                "subtitle": b.subtitle or "",
+                "cta_text": b.cta_text or "",
+                "cta_url": b.cta_url or "",
+                "portal": b.portal,
+                "is_active": b.is_active,
+            }
+            for b in db.query(Banner).order_by(Banner.created_at.desc()).all()
+        ],
     })
 
 
 @router.post("/cms/pages", status_code=201)
 def admin_upsert_cms(payload: CMSPageIn, auth: AuthContext = Depends(require_permission("admin:settings")), db: Session = Depends(get_db)):
-    p = db.query(CMSPage).filter_by(slug=payload.slug).first()
+    slug = payload.slug.strip().lower().replace(" ", "-")
+    p = db.query(CMSPage).filter_by(slug=slug).first()
     if p:
-        p.title = payload.title
+        p.title = payload.title.strip()
         p.content = payload.content
         p.status = payload.status
     else:
-        p = CMSPage(**payload.model_dump())
+        p = CMSPage(slug=slug, title=payload.title.strip(), content=payload.content, status=payload.status)
         db.add(p)
     db.commit()
-    return ok({"id": p.id, "slug": p.slug}, "CMS page saved")
+    return ok({"id": p.id, "slug": p.slug, "status": p.status}, "CMS page saved")
+
+
+@router.delete("/cms/pages/{page_id}")
+def admin_delete_cms_page(page_id: str, auth: AuthContext = Depends(require_permission("admin:settings")), db: Session = Depends(get_db)):
+    p = db.query(CMSPage).filter_by(id=page_id).first()
+    if not p:
+        raise AppError("CMS page not found", 404, "NOT_FOUND")
+    db.delete(p)
+    db.commit()
+    return ok({"id": page_id}, "CMS page deleted")
+
+
+@router.post("/cms/banners", status_code=201)
+def admin_upsert_banner(payload: CMSBannerIn, auth: AuthContext = Depends(require_permission("admin:settings")), db: Session = Depends(get_db)):
+    b = db.query(Banner).filter_by(id=payload.id).first() if payload.id else None
+    if b:
+        b.title = payload.title.strip()
+        b.subtitle = (payload.subtitle or "").strip() or None
+        b.cta_text = (payload.cta_text or "").strip() or None
+        b.cta_url = (payload.cta_url or "").strip() or None
+        b.portal = payload.portal or "candidate"
+        b.is_active = payload.is_active
+    else:
+        b = Banner(
+            title=payload.title.strip(),
+            subtitle=(payload.subtitle or "").strip() or None,
+            cta_text=(payload.cta_text or "").strip() or None,
+            cta_url=(payload.cta_url or "").strip() or None,
+            portal=payload.portal or "candidate",
+            is_active=payload.is_active,
+        )
+        db.add(b)
+    db.commit()
+    return ok({"id": b.id, "title": b.title, "is_active": b.is_active}, "Banner saved")
+
+
+@router.patch("/cms/banners/{banner_id}/toggle")
+def admin_toggle_banner(banner_id: str, auth: AuthContext = Depends(require_permission("admin:settings")), db: Session = Depends(get_db)):
+    b = db.query(Banner).filter_by(id=banner_id).first()
+    if not b:
+        raise AppError("Banner not found", 404, "NOT_FOUND")
+    b.is_active = not b.is_active
+    db.commit()
+    return ok({"id": b.id, "is_active": b.is_active}, f"Banner {'activated' if b.is_active else 'paused'}")
+
+
+@router.delete("/cms/banners/{banner_id}")
+def admin_delete_banner(banner_id: str, auth: AuthContext = Depends(require_permission("admin:settings")), db: Session = Depends(get_db)):
+    b = db.query(Banner).filter_by(id=banner_id).first()
+    if not b:
+        raise AppError("Banner not found", 404, "NOT_FOUND")
+    db.delete(b)
+    db.commit()
+    return ok({"id": banner_id}, "Banner deleted")
 
 
 @router.get("/taxonomy")
 def get_taxonomy(db: Session = Depends(get_db)):
     return ok({
-        "categories": [{"id": c.id, "name": c.name, "slug": c.slug} for c in db.query(JobCategory).all()],
-        "skills": [{"id": s.id, "name": s.name, "category": s.category} for s in db.query(SkillTaxonomy).all()],
-        "locations": [{"id": l.id, "city": l.city, "state": l.state, "country": l.country} for l in db.query(Location).all()],
+        "categories": [{"id": c.id, "name": c.name, "slug": c.slug, "icon": c.icon or "briefcase"} for c in db.query(JobCategory).order_by(JobCategory.name.asc()).all()],
+        "skills": [{"id": s.id, "name": s.name, "category": s.category} for s in db.query(SkillTaxonomy).order_by(SkillTaxonomy.name.asc()).all()],
+        "locations": [{"id": l.id, "city": l.city, "state": l.state, "country": l.country} for l in db.query(Location).order_by(Location.city.asc()).all()],
     })
 
 
 @router.post("/taxonomy/skills", status_code=201)
 def add_taxonomy_skill(payload: TaxonomyIn, auth: AuthContext = Depends(require_permission("admin:settings")), db: Session = Depends(get_db)):
-    s = SkillTaxonomy(name=payload.name.strip(), category=payload.extra or "Engineering")
+    clean = payload.name.strip()
+    if not clean:
+        raise AppError("Skill name is required", 400, "INVALID_NAME")
+    if db.query(SkillTaxonomy).filter(SkillTaxonomy.name.ilike(clean)).first():
+        raise AppError(f"Skill '{clean}' already exists", 409, "DUPLICATE_SKILL")
+    s = SkillTaxonomy(name=clean, category=payload.extra or "Engineering")
     db.add(s)
     db.commit()
-    return ok({"id": s.id, "name": s.name}, "Skill added")
+    return ok({"id": s.id, "name": s.name, "category": s.category}, "Skill added")
+
+
+@router.delete("/taxonomy/skills/{item_id}")
+def delete_taxonomy_skill(item_id: str, auth: AuthContext = Depends(require_permission("admin:settings")), db: Session = Depends(get_db)):
+    s = db.query(SkillTaxonomy).filter_by(id=item_id).first()
+    if not s:
+        raise AppError("Skill not found", 404, "NOT_FOUND")
+    db.delete(s)
+    db.commit()
+    return ok({"id": item_id}, "Skill removed")
 
 
 @router.post("/taxonomy/categories", status_code=201)
 def add_taxonomy_cat(payload: TaxonomyIn, auth: AuthContext = Depends(require_permission("admin:settings")), db: Session = Depends(get_db)):
-    slug = payload.name.lower().replace(" ", "-")
-    c = JobCategory(name=payload.name.strip(), slug=slug, icon="briefcase")
+    clean = payload.name.strip()
+    if not clean:
+        raise AppError("Category name is required", 400, "INVALID_NAME")
+    slug = clean.lower().replace(" ", "-")
+    if db.query(JobCategory).filter((JobCategory.name.ilike(clean)) | (JobCategory.slug == slug)).first():
+        raise AppError(f"Category '{clean}' already exists", 409, "DUPLICATE_CATEGORY")
+    c = JobCategory(name=clean, slug=slug, icon=payload.extra or "briefcase")
     db.add(c)
     db.commit()
-    return ok({"id": c.id, "name": c.name}, "Category added")
+    return ok({"id": c.id, "name": c.name, "slug": c.slug}, "Category added")
+
+
+@router.delete("/taxonomy/categories/{item_id}")
+def delete_taxonomy_cat(item_id: str, auth: AuthContext = Depends(require_permission("admin:settings")), db: Session = Depends(get_db)):
+    c = db.query(JobCategory).filter_by(id=item_id).first()
+    if not c:
+        raise AppError("Category not found", 404, "NOT_FOUND")
+    db.delete(c)
+    db.commit()
+    return ok({"id": item_id}, "Category removed")
+
+
+@router.post("/taxonomy/locations", status_code=201)
+def add_taxonomy_location(payload: LocationTaxonomyIn, auth: AuthContext = Depends(require_permission("admin:settings")), db: Session = Depends(get_db)):
+    city = payload.city.strip()
+    state = (payload.state or "").strip() or None
+    country = (payload.country or "India").strip()
+    if db.query(Location).filter(Location.city.ilike(city), Location.country.ilike(country)).first():
+        raise AppError(f"Location '{city}, {country}' already exists", 409, "DUPLICATE_LOCATION")
+    loc = Location(city=city, state=state, country=country, is_active=True)
+    db.add(loc)
+    db.commit()
+    return ok({"id": loc.id, "city": loc.city, "state": loc.state, "country": loc.country}, "Location added")
+
+
+@router.delete("/taxonomy/locations/{item_id}")
+def delete_taxonomy_location(item_id: str, auth: AuthContext = Depends(require_permission("admin:settings")), db: Session = Depends(get_db)):
+    loc = db.query(Location).filter_by(id=item_id).first()
+    if not loc:
+        raise AppError("Location not found", 404, "NOT_FOUND")
+    db.delete(loc)
+    db.commit()
+    return ok({"id": item_id}, "Location removed")
 
 
 @router.get("/roles")
@@ -2108,10 +2733,466 @@ def admin_audit_logs(limit: int = 80, auth: AuthContext = Depends(require_permis
     ])
 
 
+def _mask_secret(val: str) -> str:
+    if not val:
+        return ""
+    if len(val) <= 6:
+        return "•" * len(val)
+    return f"{val[:3]}{'•' * min(10, len(val) - 5)}{val[-2:]}"
+
+
+def _serialize_integration(i: IntegrationConfig) -> dict:
+    import os
+    meta = i.config_meta if isinstance(i.config_meta, dict) else {}
+    saved_vals = meta.get("values") if isinstance(meta.get("values"), dict) else {}
+    req_vars = list(i.required_env_vars or [])
+    keys_info = []
+    set_count = 0
+    for k in req_vars:
+        saved = str(saved_vals.get(k) or "").strip()
+        env_v = str(os.environ.get(k) or "").strip()
+        val = saved or env_v
+        source = "admin" if saved else ("env" if env_v else "missing")
+        if val:
+            set_count += 1
+        keys_info.append({
+            "key": k,
+            "is_set": bool(val),
+            "source": source,
+            "masked_value": _mask_secret(val) if val else "",
+        })
+    if req_vars and set_count == len(req_vars):
+        status = "configured"
+    elif set_count > 0:
+        status = "partial"
+    else:
+        status = i.credentials_status or "missing_credentials"
+        if status == "partial":
+            status = "missing_credentials"
+    return {
+        "id": i.id,
+        "code": i.code,
+        "name": i.name,
+        "category": i.category,
+        "is_enabled": i.is_enabled,
+        "credentials_status": status,
+        "required_env_vars": req_vars,
+        "keys": keys_info,
+        "values_set_count": set_count,
+        "updated_at": meta.get("updated_at"),
+        "updated_by": meta.get("updated_by"),
+    }
+
+
+class IntegrationUpdateIn(BaseModel):
+    is_enabled: Optional[bool] = None
+    values: dict[str, str] = Field(default_factory=dict)
+    clear_keys: list[str] = Field(default_factory=list)
+
+
 @router.get("/integrations")
 def admin_integrations(auth: AuthContext = Depends(require_permission("admin:integrations")), db: Session = Depends(get_db)):
-    rows = db.query(IntegrationConfig).all()
-    return ok([{"id": i.id, "code": i.code, "name": i.name, "category": i.category, "is_enabled": i.is_enabled, "credentials_status": i.credentials_status, "required_env_vars": i.required_env_vars} for i in rows])
+    rows = db.query(IntegrationConfig).order_by(IntegrationConfig.category.asc(), IntegrationConfig.name.asc()).all()
+    return ok([_serialize_integration(i) for i in rows])
+
+
+@router.put("/integrations/{integration_id}")
+def admin_update_integration(
+    integration_id: str,
+    payload: IntegrationUpdateIn,
+    auth: AuthContext = Depends(require_permission("admin:integrations")),
+    db: Session = Depends(get_db),
+):
+    import os
+    from sqlalchemy.orm.attributes import flag_modified
+
+    i = db.query(IntegrationConfig).filter_by(id=integration_id).first()
+    if not i:
+        raise AppError("Integration not found", 404, "NOT_FOUND")
+
+    meta = dict(i.config_meta or {}) if isinstance(i.config_meta, dict) else {}
+    saved_vals = dict(meta.get("values") or {}) if isinstance(meta.get("values"), dict) else {}
+
+    for ck in payload.clear_keys:
+        saved_vals.pop(ck, None)
+    for k, v in (payload.values or {}).items():
+        clean_k = str(k).strip()
+        clean_v = str(v).strip()
+        if clean_k and clean_v:
+            saved_vals[clean_k] = clean_v
+
+    meta["values"] = saved_vals
+    meta["updated_at"] = datetime.now(timezone.utc).isoformat()
+    meta["updated_by"] = auth.user.full_name
+    i.config_meta = meta
+    flag_modified(i, "config_meta")
+
+    if payload.is_enabled is not None:
+        i.is_enabled = bool(payload.is_enabled)
+
+    req_vars = list(i.required_env_vars or [])
+    set_count = sum(1 for k in req_vars if str(saved_vals.get(k) or os.environ.get(k) or "").strip())
+    if req_vars and set_count == len(req_vars):
+        i.credentials_status = "configured"
+    elif set_count > 0:
+        i.credentials_status = "partial"
+    else:
+        i.credentials_status = "missing_credentials"
+
+    log_audit(
+        db,
+        "admin.integration.updated",
+        "integration_config",
+        i.id,
+        auth=auth,
+        new_value={"code": i.code, "is_enabled": i.is_enabled, "credentials_status": i.credentials_status, "keys_updated": [k for k, v in (payload.values or {}).items() if str(v).strip()]},
+    )
+    db.commit()
+    return ok(_serialize_integration(i), f"{i.name} configuration saved!")
+
+
+@router.delete("/integrations/{integration_id}/values")
+def admin_clear_integration_values(
+    integration_id: str,
+    auth: AuthContext = Depends(require_permission("admin:integrations")),
+    db: Session = Depends(get_db),
+):
+    from sqlalchemy.orm.attributes import flag_modified
+
+    i = db.query(IntegrationConfig).filter_by(id=integration_id).first()
+    if not i:
+        raise AppError("Integration not found", 404, "NOT_FOUND")
+    meta = dict(i.config_meta or {}) if isinstance(i.config_meta, dict) else {}
+    meta["values"] = {}
+    meta["updated_at"] = datetime.now(timezone.utc).isoformat()
+    meta["updated_by"] = auth.user.full_name
+    i.config_meta = meta
+    flag_modified(i, "config_meta")
+    i.credentials_status = "missing_credentials"
+    i.is_enabled = False
+    log_audit(db, "admin.integration.cleared", "integration_config", i.id, auth=auth, new_value={"code": i.code})
+    db.commit()
+    return ok(_serialize_integration(i), f"Cleared saved values for {i.name}.")
+
+
+PORTAL_NOTIFICATION_TEMPLATES = {
+    "candidate": [
+        {
+            "id": "cand_hiring_drive",
+            "category": "hiring_drive",
+            "label": "Mega Hiring Drive",
+            "title": "New Verified Tech & Product Roles Live!",
+            "body": "Over 150+ verified employers are actively hiring this week. Update your resume & apply early for priority shortlisting.",
+            "action_url": "/jobs",
+        },
+        {
+            "id": "cand_profile",
+            "category": "reminder",
+            "label": "Profile Completion Nudge",
+            "title": "Complete Your Profile to Get 3× More Calls",
+            "body": "Add your latest skills, experience, and resume so recruiters & AI Matchmaker can discover your profile faster.",
+            "action_url": "/profile",
+        },
+        {
+            "id": "cand_interview_tips",
+            "category": "feature_launch",
+            "label": "AI Interview Coach",
+            "title": "Prepare Smarter with AI Mock Interviews",
+            "body": "Check out updated resume insights and interview preparation tools inside your Candidate portal before your next round.",
+            "action_url": "/dashboard",
+        },
+        {
+            "id": "cand_security",
+            "category": "security_alert",
+            "label": "Job Scam Safety Alert",
+            "title": "Safety Reminder: Never Pay Fees for Interviews",
+            "body": "HireSphere never charges candidates for job applications or offers. Report suspicious messages immediately via Support.",
+            "action_url": "/support",
+        },
+    ],
+    "employer_ats": [
+        {
+            "id": "emp_renewal",
+            "category": "billing_reminder",
+            "label": "Plan Renewal / Upgrade",
+            "title": "Review Your ATS + HRMS Plan & Seat Limits",
+            "body": "Ensure uninterrupted hiring & employee management by reviewing your active license validity and seat capacity in Billing & Plans.",
+            "action_url": "/billing",
+        },
+        {
+            "id": "emp_feature",
+            "category": "feature_launch",
+            "label": "New ATS Feature Release",
+            "title": "New Feature Live: Plan Upgrade Center & Dept Provisioning",
+            "body": "You can now request plan upgrades with live Master Admin verification and automatically manage department admin roles from your ATS portal.",
+            "action_url": "/",
+        },
+        {
+            "id": "emp_compliance",
+            "category": "policy_update",
+            "label": "Compliance & Verification",
+            "title": "Keep Your Company Profile & KYC Up to Date",
+            "body": "Verified companies receive higher candidate trust and faster application turnaround. Review your company profile and compliance docs.",
+            "action_url": "/company",
+        },
+        {
+            "id": "emp_zoom",
+            "category": "reminder",
+            "label": "Zoom Integration Reminder",
+            "title": "Connect Zoom for One-Click L1/L2 Interview Scheduling",
+            "body": "Link your Zoom credentials under Integrations to schedule interviews directly from the Screening & Interview workbench.",
+            "action_url": "/integrations",
+        },
+    ],
+    "employee_hrms": [
+        {
+            "id": "hrms_payroll",
+            "category": "payroll_alert",
+            "label": "Monthly Payslip Release",
+            "title": "Monthly Salary & Payslips Are Now Available",
+            "body": "Your latest payslip has been published. Visit the HRMS Payslips & Bank section to view or download your PDF statement.",
+            "action_url": "/hrms",
+        },
+        {
+            "id": "hrms_attendance",
+            "category": "reminder",
+            "label": "Attendance / Timesheet Cutoff",
+            "title": "Reminder: Submit Attendance & Timesheets Before Cutoff",
+            "body": "Please ensure all pending leave requests, regularizations, and weekly timesheets are submitted before the monthly payroll cutoff.",
+            "action_url": "/hrms",
+        },
+        {
+            "id": "hrms_policy",
+            "category": "policy_update",
+            "label": "Holiday & Policy Update",
+            "title": "Updated Workplace Policy & Holiday Calendar",
+            "body": "Please review the latest HR policy updates and upcoming holiday schedule published in your Employee HRMS portal.",
+            "action_url": "/hrms",
+        },
+        {
+            "id": "hrms_referral",
+            "category": "hiring_drive",
+            "label": "Employee Referral Bonus",
+            "title": "Refer Top Talent & Earn Referral Rewards",
+            "body": "Open internal & external roles are live in HRMS. Refer qualified friends to track their progress live with the Recruiting team.",
+            "action_url": "/hrms",
+        },
+    ],
+    "department_admins": [
+        {
+            "id": "dept_bgv",
+            "category": "reminder",
+            "label": "BGV SLA Reminder",
+            "title": "Pending Background Verification Cases Require Action",
+            "body": "Please review pending BGV verification checks inside the BGV Control Tower to keep candidate onboarding SLAs on track.",
+            "action_url": "/bgv-control",
+        },
+        {
+            "id": "dept_fnf",
+            "category": "payroll_alert",
+            "label": "Finance FnF Deadline",
+            "title": "Review Pending FnF Exit Settlements",
+            "body": "Outstanding employee Full & Final exit clearances are awaiting Finance sign-off. Please complete verification before cycle close.",
+            "action_url": "/finance-exits",
+        },
+        {
+            "id": "dept_it",
+            "category": "policy_update",
+            "label": "IT Asset Clearance Check",
+            "title": "Action Required: Pending IT & Asset Clearances",
+            "body": "Verify laptop returns, email deactivation, and SSO revocations for employees currently in exit clearance workflow.",
+            "action_url": "/it-assets",
+        },
+        {
+            "id": "dept_ta",
+            "category": "hiring_drive",
+            "label": "TA Pipeline Review",
+            "title": "Weekly Recruiting Pipeline & Interview SLA Check",
+            "body": "Please update candidate screening statuses and confirm upcoming Zoom interview panels in the ATS workbench.",
+            "action_url": "/screening",
+        },
+    ],
+    "all": [
+        {
+            "id": "all_maintenance",
+            "category": "maintenance",
+            "label": "Scheduled Maintenance",
+            "title": "Scheduled Platform Maintenance Window",
+            "body": "HireSphere will undergo routine performance maintenance this Sunday from 02:00 AM to 03:00 AM IST. Brief interruptions may occur.",
+            "action_url": "/",
+        },
+        {
+            "id": "all_feature",
+            "category": "feature_launch",
+            "label": "Platform Release Notes",
+            "title": "New Improvements Live Across HireSphere",
+            "body": "We have rolled out faster loading, enhanced mobile responsiveness, and smoother workflows across all portals.",
+            "action_url": "/",
+        },
+        {
+            "id": "all_security",
+            "category": "security_alert",
+            "label": "Security Advisory",
+            "title": "Security Notice: Update Temporary Passwords",
+            "body": "For your account protection, please update any temporary password and never share login credentials or license keys.",
+            "action_url": "/",
+        },
+        {
+            "id": "all_policy",
+            "category": "policy_update",
+            "label": "Terms & Privacy Update",
+            "title": "Updated Privacy Policy & Terms of Service",
+            "body": "We have updated our platform privacy and data protection guidelines to stay aligned with DPDP compliance standards.",
+            "action_url": "/",
+        },
+    ],
+}
+
+DEPT_ADMIN_ROLES = {
+    "hr_manager", "recruiter", "bgv_executive", "finance_executive",
+    "it_executive", "admin_executive", "hiring_manager",
+}
+EMPLOYER_ADMIN_ROLES = {"employer_owner", "employer_admin", "ta_director", "hr_manager"}
+
+
+def _resolve_broadcast_recipients(
+    db: Session,
+    portal: str,
+    company_id: Optional[str] = None,
+    role_filter: Optional[str] = None,
+) -> list[User]:
+    base_q = db.query(User).filter(User.is_deleted.is_(False), User.is_active.is_(True))
+    p = (portal or "all").lower()
+    if p == "all":
+        return base_q.all()
+    if p == "candidate":
+        return base_q.filter(User.user_type == "candidate").all()
+
+    cm_q = db.query(CompanyMember).filter(CompanyMember.is_active.is_(True))
+    if company_id:
+        cm_q = cm_q.filter(CompanyMember.company_id == company_id)
+    if p == "employer_ats":
+        cm_q = cm_q.filter(CompanyMember.role_code.in_(list(EMPLOYER_ADMIN_ROLES)))
+    elif p == "department_admins":
+        if role_filter and role_filter in DEPT_ADMIN_ROLES:
+            cm_q = cm_q.filter(CompanyMember.role_code == role_filter)
+        else:
+            cm_q = cm_q.filter(CompanyMember.role_code.in_(list(DEPT_ADMIN_ROLES)))
+    elif p == "employee_hrms":
+        pass
+
+    user_ids = {cm.user_id for cm in cm_q.all() if cm.user_id}
+    if not user_ids:
+        return []
+    return base_q.filter(User.id.in_(list(user_ids))).all()
+
+
+class BroadcastSendIn(BaseModel):
+    portal: str = Field(default="all")  # all | candidate | employer_ats | employee_hrms | department_admins
+    company_id: Optional[str] = None
+    role_filter: Optional[str] = None
+    category: str = Field(default="announcement")
+    title: str = Field(..., min_length=3, max_length=200)
+    body: str = Field(..., min_length=5, max_length=2000)
+    action_url: Optional[str] = Field(default="/", max_length=300)
+    send_email: bool = False
+
+
+@router.get("/broadcast/summary")
+def admin_broadcast_summary(
+    auth: AuthContext = Depends(require_permission("admin:notifications")),
+    db: Session = Depends(get_db),
+):
+    counts = {
+        "all": len(_resolve_broadcast_recipients(db, "all")),
+        "candidate": len(_resolve_broadcast_recipients(db, "candidate")),
+        "employer_ats": len(_resolve_broadcast_recipients(db, "employer_ats")),
+        "employee_hrms": len(_resolve_broadcast_recipients(db, "employee_hrms")),
+        "department_admins": len(_resolve_broadcast_recipients(db, "department_admins")),
+    }
+    companies = [
+        {"id": c.id, "name": c.name, "slug": c.slug}
+        for c in db.query(Company).filter_by(is_deleted=False).order_by(Company.name.asc()).all()
+    ]
+    ps_hist = db.query(PlatformSetting).filter_by(key="admin_broadcast_history").first()
+    history = ps_hist.value_json if ps_hist and isinstance(ps_hist.value_json, list) else []
+    return ok({
+        "counts": counts,
+        "companies": companies,
+        "templates": PORTAL_NOTIFICATION_TEMPLATES,
+        "dept_roles": sorted(list(DEPT_ADMIN_ROLES)),
+        "history": history[:50],
+    })
+
+
+@router.post("/broadcast/send")
+def admin_broadcast_send(
+    payload: BroadcastSendIn,
+    auth: AuthContext = Depends(require_permission("admin:notifications")),
+    db: Session = Depends(get_db),
+):
+    from sqlalchemy.orm.attributes import flag_modified
+    from app.core.deps import notify_user
+
+    portal = (payload.portal or "all").lower()
+    if portal not in ("all", "candidate", "employer_ats", "employee_hrms", "department_admins"):
+        raise AppError("Invalid portal target.", 400, "INVALID_PORTAL")
+
+    recipients = _resolve_broadcast_recipients(db, portal, payload.company_id or None, payload.role_filter or None)
+    if not recipients:
+        raise AppError("No active recipients matched the selected portal & filters.", 400, "NO_RECIPIENTS")
+
+    company_name = None
+    if payload.company_id:
+        comp = db.query(Company).filter_by(id=payload.company_id).first()
+        company_name = comp.name if comp else payload.company_id
+
+    for u in recipients:
+        notify_user(
+            db,
+            u.id,
+            f"broadcast_{payload.category}",
+            payload.title.strip(),
+            payload.body.strip(),
+            (payload.action_url or "/").strip(),
+            send_email=bool(payload.send_email),
+            recipient_email=u.email if payload.send_email else None,
+        )
+
+    record = {
+        "id": f"BC-{datetime.now(timezone.utc).strftime('%Y%m%d%H%M%S')}",
+        "portal": portal,
+        "company_id": payload.company_id or None,
+        "company_name": company_name,
+        "role_filter": payload.role_filter or None,
+        "category": payload.category,
+        "title": payload.title.strip(),
+        "body": payload.body.strip(),
+        "action_url": (payload.action_url or "/").strip(),
+        "send_email": bool(payload.send_email),
+        "recipients_count": len(recipients),
+        "sent_by": auth.user.full_name,
+        "sent_at": datetime.now(timezone.utc).isoformat(),
+    }
+
+    ps_hist = db.query(PlatformSetting).filter_by(key="admin_broadcast_history").first()
+    hist = list(ps_hist.value_json or []) if ps_hist and isinstance(ps_hist.value_json, list) else []
+    hist.insert(0, record)
+    hist = hist[:100]
+    if ps_hist:
+        ps_hist.value_json = hist
+        flag_modified(ps_hist, "value_json")
+    else:
+        db.add(PlatformSetting(
+            key="admin_broadcast_history",
+            category="notifications",
+            value_json=hist,
+            description="History of Master Admin portal-wise broadcast notifications",
+        ))
+
+    log_audit(db, "admin.broadcast.sent", "notification_broadcast", record["id"], auth=auth, new_value={"portal": portal, "company_name": company_name, "recipients_count": len(recipients), "category": payload.category, "title": payload.title.strip()})
+    db.commit()
+    return ok(record, f"Broadcast sent to {len(recipients)} recipient(s)!")
 
 
 @router.get("/notifications-admin")
@@ -2145,3 +3226,19 @@ def admin_update_setting(key: str, payload: PlatformSettingIn, auth: AuthContext
     log_audit(db, "admin.setting.updated", "platform_setting", key, auth=auth, new_value=payload.value_json)
     db.commit()
     return ok({"key": key, "value_json": payload.value_json}, "Setting saved")
+
+
+@router.patch("/settings/deletion-requests/{request_id}")
+def admin_update_deletion_request(
+    request_id: str,
+    payload: DeletionDecisionIn,
+    auth: AuthContext = Depends(require_permission("admin:settings")),
+    db: Session = Depends(get_db),
+):
+    dr = db.query(DataDeletionRequest).filter_by(id=request_id).first()
+    if not dr:
+        raise AppError("Deletion request not found", 404, "NOT_FOUND")
+    dr.status = payload.status
+    log_audit(db, "admin.deletion_request.updated", "data_deletion_request", request_id, auth=auth, new_value={"status": payload.status})
+    db.commit()
+    return ok({"id": dr.id, "status": dr.status}, f"Deletion request marked {payload.status}")

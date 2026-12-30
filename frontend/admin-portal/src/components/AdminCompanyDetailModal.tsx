@@ -1,17 +1,18 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   Ban, Briefcase, Building2, Check, CheckCircle2, Circle, Clock, Copy, CreditCard,
   ExternalLink, Eye, EyeOff, FileText, Globe, KeyRound, Lock, Mail, MapPin, Phone, ScrollText,
-  ShieldCheck, UserCheck, Users, X,
+  ShieldCheck, SlidersHorizontal, UserCheck, Users, X,
 } from 'lucide-react';
 import {
   api, Badge, Button, Card, CompanyLogo, ProgressBar, formatLabel, statusTone, useAuth, useToast,
 } from '@hiresphere/shared-ui';
 import { MasterAuthModal } from './MasterAuthModal';
 import { AdminCompanyCredentialsModal } from './AdminCompanyCredentialsModal';
+import { AdminCompanyPortalTabsPanel } from './AdminCompanyPortalTabsPanel';
 
-type DetailTab = 'overview' | 'dept_access' | 'hrms' | 'credentials' | 'compliance' | 'team' | 'billing' | 'hiring';
+type DetailTab = 'overview' | 'portal_tabs' | 'dept_access' | 'hrms' | 'credentials' | 'compliance' | 'team' | 'billing' | 'hiring';
 
 const fmtDate = (iso?: string | null) => {
   if (!iso) return '—';
@@ -26,9 +27,13 @@ const fmtDate = (iso?: string | null) => {
 
 export const AdminCompanyDetailModal: React.FC<{
   companyId: string | null;
+  initialTab?: DetailTab;
   onClose: () => void;
-}> = ({ companyId, onClose }) => {
-  const [tab, setTab] = useState<DetailTab>('overview');
+}> = ({ companyId, initialTab, onClose }) => {
+  const [tab, setTab] = useState<DetailTab>(initialTab || 'overview');
+  useEffect(() => {
+    if (companyId) setTab(initialTab || 'overview');
+  }, [companyId, initialTab]);
   const [masterGate, setMasterGate] = useState<{ label: string; run: () => void } | null>(null);
   const [credsOpen, setCredsOpen] = useState(false);
   const [hrmsCompUnlocked, setHrmsCompUnlocked] = useState(false);
@@ -90,6 +95,7 @@ export const AdminCompanyDetailModal: React.FC<{
 
   const tabs: { id: DetailTab; label: string; icon: React.ReactNode; count?: number }[] = [
     { id: 'overview', label: 'Overview & Onboarding', icon: <Building2 className="w-3.5 h-3.5" /> },
+    { id: 'portal_tabs', label: 'Portal Tabs', icon: <SlidersHorizontal className="w-3.5 h-3.5" /> },
     { id: 'dept_access', label: 'Dept Teams & Access', icon: <ShieldCheck className="w-3.5 h-3.5" />, count: (data?.department_access?.departments || []).length },
     { id: 'hrms', label: 'HRMS & Employees', icon: <UserCheck className="w-3.5 h-3.5" />, count: (data?.hrms?.employees || []).length },
     { id: 'credentials', label: 'Login Credentials', icon: <KeyRound className="w-3.5 h-3.5" />, count: (data?.members || []).length },
@@ -957,6 +963,10 @@ export const AdminCompanyDetailModal: React.FC<{
                 )}
               </Card>
             </div>
+          )}
+
+          {tab === 'portal_tabs' && companyId && (
+            <AdminCompanyPortalTabsPanel companyId={companyId} isMaster={isMaster} />
           )}
         </div>
       </div>
