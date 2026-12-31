@@ -172,8 +172,7 @@ export const AdminSupportPage: React.FC<{ initialTab?: 'tickets' | 'demos' | 'ou
   });
 
   const payload = q.data?.data || {};
-  const tickets: any[] = payload.tickets || [];
-  const demoRequests: any[] = payload.demo_requests || tickets.filter((t) => t.is_demo_request);
+  const tickets: any[] = (payload.tickets || []).filter((t: any) => !t.is_demo_request);
   const cases: any[] = payload.moderation_cases || [];
   const outreachLog: any[] = payload.outreach_log || [];
   const admins: any[] = payload.admins || [];
@@ -309,7 +308,6 @@ export const AdminSupportPage: React.FC<{ initialTab?: 'tickets' | 'demos' | 'ou
 
   const tabs = [
     { key: 'tickets', label: 'All Tickets', count: stats.total_tickets ?? tickets.length, icon: <Ticket className="w-3.5 h-3.5" /> },
-    { key: 'demos', label: 'Demo Requests', count: stats.open_demo_requests ?? demoRequests.length, icon: <Calendar className="w-3.5 h-3.5" /> },
     { key: 'outreach', label: 'Chat & Outreach Log', count: outreachLog.length, icon: <Headphones className="w-3.5 h-3.5" /> },
     { key: 'moderation', label: 'Moderation Cases', count: stats.open_moderation ?? cases.length, icon: <ShieldAlert className="w-3.5 h-3.5" /> },
     { key: 'analytics', label: 'SLA & Analytics', icon: <BarChart3 className="w-3.5 h-3.5" /> },
@@ -807,117 +805,6 @@ export const AdminSupportPage: React.FC<{ initialTab?: 'tickets' | 'demos' | 'ou
             </div>
           </div>
         </div>
-      )}
-
-      {/* TAB: DEMO REQUESTS */}
-      {tab === 'demos' && (
-        <Card className="space-y-4">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div>
-              <h3 className="font-display font-bold text-sm" style={{ color: 'var(--hs-ink)' }}>
-                Product Demo Requests (ATS, Payroll &amp; HRMS)
-              </h3>
-              <p className="text-xs" style={{ color: 'var(--hs-muted)' }}>
-                Inbound requests submitted via &ldquo;Book a Live Product Demo&rdquo; on the Candidate Marketplace.
-              </p>
-            </div>
-            <div className="flex items-center gap-2">
-              <Badge tone="indigo">{demoRequests.length} Total</Badge>
-              <Badge tone="saffron">{stats.open_demo_requests ?? 0} Pending</Badge>
-            </div>
-          </div>
-
-          {demoRequests.length === 0 ? (
-            <EmptyState
-              title="No demo requests yet"
-              description="When a visitor submits Book a Live Product Demo on the marketplace, it appears here immediately."
-            />
-          ) : (
-            <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
-              {demoRequests.map((d) => {
-                const pm = CHANNEL_META[d.preferred_channel || 'call'] || CHANNEL_META.call;
-                return (
-                  <div
-                    key={d.id}
-                    className="rounded-xl border p-4 space-y-3 bg-white dark:bg-slate-900/70"
-                    style={{ borderColor: 'var(--hs-border)' }}
-                  >
-                    <div className="flex items-start justify-between gap-2">
-                      <div className="min-w-0">
-                        <div className="flex items-center gap-1.5 flex-wrap">
-                          <span className="font-mono text-xs font-extrabold text-indigo-600">{d.ticket_number}</span>
-                          <Badge tone={STATUS_TONE[d.status] || 'neutral'}>{d.status.replace('_', ' ')}</Badge>
-                          <span className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded border text-[10px] font-bold ${pm.chip}`}>
-                            {pm.icon} Prefers {pm.label}
-                          </span>
-                        </div>
-                        <h4 className="font-display font-extrabold text-sm mt-1.5 truncate" style={{ color: 'var(--hs-ink)' }}>
-                          {d.company_name}
-                        </h4>
-                        <div className="text-xs mt-0.5" style={{ color: 'var(--hs-muted)' }}>
-                          {d.contact_name}
-                          {d.company_size ? ` · ${d.company_size} employees` : ''}
-                        </div>
-                      </div>
-                      <span className="text-[11px] shrink-0" style={{ color: 'var(--hs-muted)' }}>{fmtTime(d.created_at)}</span>
-                    </div>
-
-                    <div className="flex items-center gap-1.5 flex-wrap">
-                      {(d.demo_modules || []).map((mod: string) => (
-                        <Badge key={mod} tone={mod === 'Payroll' ? 'jade' : mod === 'HRMS' ? 'orchid' : 'indigo'}>
-                          {mod}
-                        </Badge>
-                      ))}
-                      {d.preferred_date && (
-                        <span className="inline-flex items-center gap-1 text-[11px] font-semibold px-2 py-0.5 rounded-md bg-slate-100 dark:bg-slate-800" style={{ color: 'var(--hs-ink)' }}>
-                          <Calendar className="w-3 h-3 text-indigo-500" /> Slot: {fmtTime(d.preferred_date)}
-                        </span>
-                      )}
-                    </div>
-
-                    <div className="flex items-center gap-2 flex-wrap text-xs" style={{ color: 'var(--hs-muted)' }}>
-                      {d.contact_email && (
-                        <a href={`mailto:${d.contact_email}`} className="inline-flex items-center gap-1 hover:text-indigo-600 font-medium">
-                          <Mail className="w-3.5 h-3.5" /> {d.contact_email}
-                        </a>
-                      )}
-                      {d.contact_phone && (
-                        <a href={`tel:${d.contact_phone}`} className="inline-flex items-center gap-1 hover:text-emerald-600 font-medium">
-                          <Phone className="w-3.5 h-3.5" /> {d.contact_phone}
-                        </a>
-                      )}
-                    </div>
-
-                    <div className="flex items-center gap-2 pt-2 border-t flex-wrap" style={{ borderColor: 'var(--hs-border)' }}>
-                      <Button
-                        size="sm"
-                        onClick={() => {
-                          setSelectedId(d.id);
-                          setComposerChannel(d.preferred_channel === 'email' ? 'email' : d.preferred_channel === 'chat' ? 'chat' : 'call');
-                          setTab('tickets');
-                        }}
-                      >
-                        <MessageSquare className="w-3.5 h-3.5 mr-1" /> Respond / Log Call
-                      </Button>
-                      {d.status !== 'resolved' && d.status !== 'closed' && (
-                        <Button
-                          size="sm"
-                          variant="outline"
-                          onClick={() => updateTicketMut.mutate({
-                            id: d.id,
-                            body: { status: 'resolved', resolution_notes: 'Demo completed / scheduled with prospect.' },
-                          })}
-                        >
-                          <CheckCircle2 className="w-3.5 h-3.5 mr-1" /> Mark Done
-                        </Button>
-                      )}
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-          )}
-        </Card>
       )}
 
       {/* TAB 2: CHAT & OUTREACH LOG */}

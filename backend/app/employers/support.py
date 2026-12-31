@@ -562,10 +562,12 @@ def admin_support(
     user_map = {u.id: u for u in db.query(User).filter(User.id.in_(user_ids)).all()} if user_ids else {}
 
     serialized_all = [_serialize_ticket(db, t, include_internal=True, company_map=company_map, user_map=user_map) for t in all_tickets]
+    support_only = [t for t in serialized_all if not t.get("is_demo_request")]
+    demo_only = [t for t in serialized_all if t.get("is_demo_request")]
 
-    # Build unified omnichannel outreach feed across all tickets
+    # Build unified omnichannel outreach feed across support tickets only (excludes demo requests)
     outreach_log = []
-    for st in serialized_all:
+    for st in support_only:
         for msg in st["messages"]:
             outreach_log.append({
                 "id": msg["id"],
@@ -597,7 +599,7 @@ def admin_support(
     resp_mins = []
     ratings = []
 
-    for st in serialized_all:
+    for st in support_only:
         by_category[st["category"]] = by_category.get(st["category"], 0) + 1
         by_priority[st["priority"]] = by_priority.get(st["priority"], 0) + 1
         pc = st.get("preferred_channel") or "chat"
@@ -611,27 +613,27 @@ def admin_support(
             ratings.append(st["satisfaction_rating"])
 
     stats = {
-        "total_tickets": len(serialized_all),
-        "open": sum(1 for t in serialized_all if t["status"] == "open"),
-        "in_progress": sum(1 for t in serialized_all if t["status"] == "in_progress"),
-        "escalated": sum(1 for t in serialized_all if t["status"] == "escalated"),
-        "resolved": sum(1 for t in serialized_all if t["status"] == "resolved"),
-        "closed": sum(1 for t in serialized_all if t["status"] == "closed"),
-        "sla_breached": sum(1 for t in serialized_all if t["sla_breached"]),
+        "total_tickets": len(support_only),
+        "open": sum(1 for t in support_only if t["status"] == "open"),
+        "in_progress": sum(1 for t in support_only if t["status"] == "in_progress"),
+        "escalated": sum(1 for t in support_only if t["status"] == "escalated"),
+        "resolved": sum(1 for t in support_only if t["status"] == "resolved"),
+        "closed": sum(1 for t in support_only if t["status"] == "closed"),
+        "sla_breached": sum(1 for t in support_only if t["sla_breached"]),
         "avg_first_response_min": round(sum(resp_mins) / len(resp_mins), 1) if resp_mins else 0,
         "avg_csat": round(sum(ratings) / len(ratings), 2) if ratings else None,
         "open_moderation": sum(1 for m in cases if m.status in ("open", "reviewing")),
         "total_moderation": len(cases),
-        "demo_requests": sum(1 for t in serialized_all if t.get("is_demo_request")),
-        "open_demo_requests": sum(1 for t in serialized_all if t.get("is_demo_request") and t["status"] not in ("resolved", "closed")),
+        "demo_requests": len(demo_only),
+        "open_demo_requests": sum(1 for t in demo_only if t["status"] not in ("resolved", "closed")),
         "by_channel": by_channel,
         "by_preferred_channel": by_preferred,
         "by_category": by_category,
         "by_priority": by_priority,
     }
 
-    # Apply optional filters
-    filtered = serialized_all
+    # Apply optional filters on support tickets only
+    filtered = support_only
     if status and status != "all":
         filtered = [t for t in filtered if t["status"] == status]
     if priority and priority != "all":
@@ -656,7 +658,7 @@ def admin_support(
 
     return ok({
         "tickets": filtered,
-        "demo_requests": [t for t in serialized_all if t.get("is_demo_request")],
+        "demo_requests": demo_only,
         "moderation_cases": [
             {
                 "id": m.id,
