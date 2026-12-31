@@ -102,7 +102,7 @@ export const CandidateShell: React.FC<{ unreadCount?: number; children: React.Re
   const avatarUrlRaw = user?.avatar_url || profQ.data?.data?.avatar_url || null;
   useEffect(() => { setImgErr(false); }, [avatarUrlRaw]);
   const avatarSrc = !imgErr ? resolveAvatar(avatarUrlRaw) : null;
-  const showProfileNudge = !nudgeDismissed && !!profQ.data?.data && completionPct < 80;
+  const showProfileNudge = !nudgeDismissed && !!profQ.data?.data && completionPct < 100;
 
   const primaryLinks = [
     { key: 'jobs', to: '/jobs', label: 'Explore Jobs' },
@@ -139,6 +139,9 @@ export const CandidateShell: React.FC<{ unreadCount?: number; children: React.Re
   };
   const currentTabKey = routeKeyMap[location.pathname];
   const isCurrentRouteDisabled = !!currentTabKey && !isTabOn(currentTabKey);
+  const JOB_GATED_ROUTES = ['/jobs', '/recommended', '/saved'];
+  const isProfileIncomplete = !profQ.isLoading && !!profQ.data?.data && completionPct < 100;
+  const isJobRouteLocked = isProfileIncomplete && JOB_GATED_ROUTES.includes(location.pathname);
 
   const handleLogout = async () => {
     clearPersonalTheme();
@@ -329,9 +332,9 @@ export const CandidateShell: React.FC<{ unreadCount?: number; children: React.Re
         >
           <div className="max-w-[1380px] mx-auto px-3 sm:px-6 py-2 flex flex-col sm:flex-row sm:items-center justify-between gap-1.5 sm:gap-3 text-xs">
             <div className="flex items-center gap-2 flex-wrap">
-              <strong style={{ color: 'var(--hs-ink)' }}>You can browse all jobs right away!</strong>
+              <strong style={{ color: 'var(--hs-ink)' }}>Complete your profile to 100% to unlock &amp; browse jobs!</strong>
               <span style={{ color: 'var(--hs-muted)' }}>
-                Profile {completionPct}% complete{!avatarSrc ? ' · No photo yet' : ''}. Update anytime for better matches.
+                Currently {completionPct}% complete{!avatarSrc ? ' · Add photo' : ''} · {100 - completionPct}% remaining.
               </span>
             </div>
             <div className="flex items-center gap-2 shrink-0">
@@ -350,7 +353,7 @@ export const CandidateShell: React.FC<{ unreadCount?: number; children: React.Re
         </div>
       )}
 
-      <main className="flex-1 max-w-[1380px] w-full min-w-0 mx-auto px-3 py-4 sm:px-6 sm:py-6 overflow-x-clip hs-animate-page">
+      <main className="flex-1 max-w-[1380px] w-full min-w-0 mx-auto px-3 py-4 sm:px-6 sm:py-6 overflow-x-clip hs-animate-page hs-mobile-dock-safe">
         {isCurrentRouteDisabled ? (
           <div className="hs-card p-10 text-center max-w-lg mx-auto my-8 space-y-3">
             <ShieldAlert className="w-10 h-10 mx-auto" style={{ color: 'var(--hs-saffron)' }} />
@@ -361,6 +364,33 @@ export const CandidateShell: React.FC<{ unreadCount?: number; children: React.Re
             <button onClick={() => nav('/')} className="px-4 py-2 rounded-lg text-xs font-bold hs-btn-accent">
               Go Back to Home Hub
             </button>
+          </div>
+        ) : isJobRouteLocked ? (
+          <div className="hs-card p-8 sm:p-10 text-center max-w-xl mx-auto my-8 space-y-4">
+            <div className="w-14 h-14 rounded-2xl mx-auto flex items-center justify-center bg-amber-100 text-amber-600">
+              <ShieldAlert className="w-7 h-7" />
+            </div>
+            <h2 className="text-xl sm:text-2xl font-extrabold">Complete Your Profile to 100% to View Jobs</h2>
+            <p className="text-xs sm:text-sm leading-relaxed" style={{ color: 'var(--hs-muted)' }}>
+              Jobs, personalized matches, and saved roles unlock automatically once your profile reaches <strong>100% completion</strong>.
+              You are currently at <strong className="font-mono-num">{completionPct}%</strong>.
+            </p>
+            <div className="w-full max-w-sm mx-auto space-y-1.5">
+              <div className="h-2.5 rounded-full bg-slate-200 overflow-hidden">
+                <div className="h-full rounded-full transition-all duration-500" style={{ width: `${Math.max(4, completionPct)}%`, backgroundColor: 'var(--hs-saffron)' }} />
+              </div>
+              <div className="text-[11px] font-bold font-mono-num" style={{ color: 'var(--hs-muted)' }}>
+                {completionPct}% complete · {Math.max(0, 100 - completionPct)}% left to unlock jobs
+              </div>
+            </div>
+            <div className="flex flex-wrap items-center justify-center gap-2.5 pt-1">
+              <button onClick={() => nav('/profile')} className="px-5 py-2.5 rounded-xl text-xs font-extrabold hs-btn-accent shadow-sm">
+                Complete My Profile →
+              </button>
+              <button onClick={() => nav('/resumes')} className="px-5 py-2.5 rounded-xl text-xs font-bold border bg-white hover:bg-slate-50" style={{ borderColor: 'var(--hs-border)', color: 'var(--hs-ink)' }}>
+                Upload Resume
+              </button>
+            </div>
           </div>
         ) : children}
       </main>
@@ -399,21 +429,30 @@ export const CandidateShell: React.FC<{ unreadCount?: number; children: React.Re
         ]}
       />
 
-      {/* Mobile Native-Feel Bottom Tab Bar */}
+      {/* Mobile App-Style Floating Bottom Navigation Dock (DexignZone JobBoard Mobile pattern) */}
       <nav
-        className="md:hidden fixed bottom-0 inset-x-0 z-30 border-t backdrop-blur-xl px-1 pt-1.5 pb-[max(0.45rem,env(safe-area-inset-bottom))] flex items-center justify-around gap-0.5 no-print"
-        style={{ backgroundColor: 'color-mix(in srgb, var(--hs-surface-solid) 95%, transparent)', borderColor: 'var(--hs-border)' }}
+        className="md:hidden fixed bottom-0 inset-x-0 z-30 border-t rounded-t-2xl shadow-[0_-8px_28px_rgba(15,23,42,0.08)] backdrop-blur-xl px-2 pt-1.5 pb-[max(0.5rem,env(safe-area-inset-bottom))] flex items-center justify-around gap-1 no-print"
+        style={{ backgroundColor: 'color-mix(in srgb, var(--hs-surface-solid) 96%, transparent)', borderColor: 'var(--hs-border)' }}
       >
         {mobileTabs.map((t) => (
           <NavLink
             key={t.to}
             to={t.to}
             end={t.to === '/'}
-            className="flex-1 min-w-0 flex flex-col items-center justify-center gap-0.5 px-1 py-1 rounded-xl text-[10px] font-semibold truncate"
+            className="flex-1 min-w-0 flex flex-col items-center justify-center gap-0.5 px-1 py-1 rounded-xl text-[10px] font-bold truncate transition"
             style={({ isActive }) => ({ color: isActive ? 'var(--hs-saffron)' : 'var(--hs-muted)' })}
           >
-            {t.icon}
-            <span className="truncate max-w-full">{t.label}</span>
+            {({ isActive }) => (
+              <>
+                <span
+                  className="w-9 h-7 rounded-full flex items-center justify-center transition"
+                  style={isActive ? { backgroundColor: 'var(--hs-saffron-soft)', color: 'var(--hs-saffron)' } : {}}
+                >
+                  {t.icon}
+                </span>
+                <span className="truncate max-w-full leading-none">{t.label}</span>
+              </>
+            )}
           </NavLink>
         ))}
       </nav>

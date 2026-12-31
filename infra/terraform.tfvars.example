@@ -1,0 +1,9 @@
+project                 = "hiresphere"
+environment             = "prod"
+location                = "Central India"
+aks_node_vm_size        = "Standard_D2s_v3"
+aks_min_nodes           = 1
+aks_max_nodes           = 5
+postgres_admin_username = "hsadmin"
+postgres_sku_name       = "B_Standard_B1ms"
+postgres_storage_mb     = 32768

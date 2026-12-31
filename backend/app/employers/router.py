@@ -1957,6 +1957,64 @@ def update_department_permissions(
     return ok({"matrix": clean_matrix}, "Department-wise permissions saved successfully.")
 
 
+class MemberResetPasswordIn(BaseModel):
+    new_password: str
+
+
+@router.post("/members/{member_user_id}/reset-password")
+def employer_reset_member_password(
+    member_user_id: str,
+    payload: MemberResetPasswordIn,
+    auth: AuthContext = Depends(get_current_auth),
+    db: Session = Depends(get_db),
+):
+    """Employer Owner / Admin / HR Manager can reset a department admin or team member's password."""
+    from app.core.security import hash_password
+
+    if len(payload.new_password or "") < 8:
+        raise AppError("New password must be at least 8 characters.", 400, "WEAK_PASSWORD")
+
+    roles = {r.lower() for r in (auth.roles or [])}
+    if not (roles & {"employer_owner", "employer_admin", "hr_manager", "master_super_admin", "platform_admin"}):
+        raise AppError("Only Employer Owner, Admin, or HR Manager can reset team passwords.", 403, "FORBIDDEN")
+    if not auth.company_id:
+        raise AppError("No company associated with this account.", 400, "NO_COMPANY")
+
+    cm = db.query(CompanyMember).filter_by(company_id=auth.company_id, user_id=member_user_id).first()
+    if not cm:
+        raise AppError("Team member not found in your company.", 404, "MEMBER_NOT_FOUND")
+    u = db.query(User).filter_by(id=member_user_id).first()
+    if not u:
+        raise AppError("User account not found.", 404, "USER_NOT_FOUND")
+
+    u.password_hash = hash_password(payload.new_password)
+    from datetime import datetime, timezone
+    from app.core.deps import notify_user
+    comp = db.query(Company).filter_by(id=auth.company_id).first()
+    login_url = f"http://127.0.0.1:5194/c/{comp.slug}/login" if (comp and comp.slug) else "http://127.0.0.1:5194/login"
+    notify_user(
+        db,
+        u.id,
+        "password_reset_by_admin",
+        f"Your Password Was Reset — {comp.name if comp else 'HireSphere'}",
+        (
+            f"Hi {u.full_name},\n\n"
+            f"Your login password was reset by {auth.user.full_name} ({auth.user.email}) on "
+            f"{datetime.now(timezone.utc).strftime('%d %b %Y, %H:%M UTC')}.\n\n"
+            f"• Portal URL: {login_url}\n"
+            f"• Email: {u.email}\n"
+            f"• New Password: {payload.new_password}\n\n"
+            f"Please log in and change your password under Settings → Change My Password."
+        ),
+        "/settings",
+        send_email=True,
+        recipient_email=u.email,
+    )
+    log_audit(db, "company.member.password_reset", "user", u.id, auth=auth, company_id=auth.company_id, new_value={"email": u.email, "role_code": cm.role_code})
+    db.commit()
+    return ok({"user_id": u.id, "email": u.email, "email_sent_to": u.email}, f"Password updated & email sent to {u.email}!")
+
+
 from app.employers.department_access import dept_access_router as _dept_access_router  # noqa: E402
 from app.employers.hrms import hrms_router as _hrms_router  # noqa: E402
 from app.employers.enterprise_hierarchy import hierarchy_router as _hierarchy_router  # noqa: E402

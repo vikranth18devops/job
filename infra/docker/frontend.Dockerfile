@@ -11,6 +11,7 @@ COPY frontend/package.json ./
 COPY frontend/shared-ui ./shared-ui
 COPY frontend/candidate-portal ./candidate-portal
 COPY frontend/employer-portal ./employer-portal
+COPY frontend/employee-portal ./employee-portal
 COPY frontend/admin-portal ./admin-portal
 
 RUN npm install --no-audit --no-fund

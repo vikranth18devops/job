@@ -2830,15 +2830,21 @@ export const TeamManagementPage: React.FC = () => {
 
 export const EmployerSettingsPage: React.FC = () => {
   const { user } = useAuth();
-  const [section, setSection] = useState<'company' | 'scheduling' | 'access' | 'security'>('company');
+  const roles: string[] = user?.roles || [];
+  const canResetOthers = roles.some((r) => ['employer_owner', 'employer_admin', 'hr_manager', 'master_super_admin', 'platform_admin'].includes(r));
+  const [section, setSection] = useState<'company' | 'scheduling' | 'access' | 'security' | 'change_password' | 'reset_team_passwords'>('company');
   const policyQ = useQuery({ queryKey: ['emp-sched-policy'], queryFn: () => api.get('/jobs/employer/schedule-policy') });
   const policy = policyQ.data?.data;
 
-  const navItems: { id: 'company' | 'scheduling' | 'access' | 'security'; label: string; desc: string; icon: React.ReactNode }[] = [
+  const navItems: { id: 'company' | 'scheduling' | 'access' | 'security' | 'change_password' | 'reset_team_passwords'; label: string; desc: string; icon: React.ReactNode }[] = [
     { id: 'company', label: 'Company & Branding', desc: 'Logo, legal IDs & profile', icon: <Building2 className="w-4 h-4" /> },
     { id: 'scheduling', label: 'Publishing & Schedule Plan', desc: 'Plan limits & go-live rules', icon: <CalendarClock className="w-4 h-4" /> },
     { id: 'access', label: 'Roles & Team Access', desc: 'RBAC seat overview', icon: <Users className="w-4 h-4" /> },
-    { id: 'security', label: 'Account Security', desc: 'MFA & workspace controls', icon: <KeyRound className="w-4 h-4" /> },
+    { id: 'security', label: 'Account Security', desc: 'Account status & MFA', icon: <ShieldCheck className="w-4 h-4" /> },
+    { id: 'change_password', label: 'Change My Password', desc: 'Update your login password', icon: <KeyRound className="w-4 h-4" /> },
+    ...(canResetOthers
+      ? [{ id: 'reset_team_passwords' as const, label: 'Reset Team Passwords', desc: 'Manage dept admin logins', icon: <Users className="w-4 h-4" /> }]
+      : []),
   ];
 
   return (
@@ -2905,24 +2911,147 @@ export const EmployerSettingsPage: React.FC = () => {
             </Card>
           )}
           {section === 'access' && <TeamManagementPage />}
-          {section === 'security' && (
-            <Card className="p-6 space-y-3">
-              <h2 className="font-bold text-base flex items-center gap-2"><ShieldCheck className="w-4 h-4" style={{ color: 'var(--hs-jade)' }} /> Workspace Security</h2>
-              <div className="grid sm:grid-cols-2 gap-3 text-xs">
-                <div className="p-4 rounded-xl border" style={{ backgroundColor: 'var(--hs-surface-alt)', borderColor: 'var(--hs-border)' }}>
-                  <div className="font-bold">Signed-in Account</div>
-                  <div className="mt-1" style={{ color: 'var(--hs-muted)' }}>{user?.email}</div>
-                </div>
-                <div className="p-4 rounded-xl border" style={{ backgroundColor: 'var(--hs-surface-alt)', borderColor: 'var(--hs-border)' }}>
-                  <div className="font-bold">Two-Factor Auth (MFA)</div>
-                  <div className="mt-1"><Badge tone={user?.mfa_enabled ? 'jade' : 'neutral'}>{user?.mfa_enabled ? 'Enabled' : 'Disabled'}</Badge></div>
-                </div>
-              </div>
-              <p className="text-xs" style={{ color: 'var(--hs-muted)' }}>All employer portal endpoints enforce RBAC, company-level tenant isolation, and immutable audit logging. Visual theme controls are centrally governed by Master Super Admin.</p>
-            </Card>
-          )}
+          {section === 'security' && <AccountSecuritySection mode="overview" />}
+          {section === 'change_password' && <AccountSecuritySection mode="change_password" />}
+          {section === 'reset_team_passwords' && canResetOthers && <AccountSecuritySection mode="reset_team" />}
         </div>
       </div>
+    </div>
+  );
+};
+
+const AccountSecuritySection: React.FC<{ mode: 'overview' | 'change_password' | 'reset_team' }> = ({ mode }) => {
+  const { user } = useAuth();
+  const { toast } = useToast();
+  const roles: string[] = user?.roles || [];
+  const canResetOthers = roles.some((r) => ['employer_owner', 'employer_admin', 'hr_manager', 'master_super_admin', 'platform_admin'].includes(r));
+
+  const [currentPw, setCurrentPw] = useState('');
+  const [newPw, setNewPw] = useState('');
+  const [confirmPw, setConfirmPw] = useState('');
+  const [savingPw, setSavingPw] = useState(false);
+
+  const [targetUserId, setTargetUserId] = useState('');
+  const [adminNewPw, setAdminNewPw] = useState('');
+  const [savingAdminPw, setSavingAdminPw] = useState(false);
+
+  const teamQ = useQuery({
+    queryKey: ['emp-team-sec'],
+    queryFn: () => api.get('/employers/team'),
+    enabled: canResetOthers,
+  });
+  const members: any[] = teamQ.data?.data?.members || teamQ.data?.data || [];
+
+  const handleChangeOwnPassword = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (newPw.length < 8) {
+      toast('New password must be at least 8 characters.', 'error');
+      return;
+    }
+    if (newPw !== confirmPw) {
+      toast('New password and confirm password do not match.', 'error');
+      return;
+    }
+    setSavingPw(true);
+    try {
+      const r = await api.post('/auth/change-password', { current_password: currentPw, new_password: newPw });
+      toast(r?.message || 'Password updated successfully!', 'success');
+      setCurrentPw('');
+      setNewPw('');
+      setConfirmPw('');
+    } catch (err: any) {
+      toast(err?.message || 'Could not change password.', 'error');
+    } finally {
+      setSavingPw(false);
+    }
+  };
+
+  const handleResetMemberPassword = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!targetUserId) {
+      toast('Select a department admin or team member.', 'error');
+      return;
+    }
+    if (adminNewPw.length < 8) {
+      toast('New password must be at least 8 characters.', 'error');
+      return;
+    }
+    setSavingAdminPw(true);
+    try {
+      const r = await api.post(`/employers/members/${targetUserId}/reset-password`, { new_password: adminNewPw });
+      toast(r?.message || 'Member password updated!', 'success');
+      setAdminNewPw('');
+    } catch (err: any) {
+      toast(err?.message || 'Could not reset password.', 'error');
+    } finally {
+      setSavingAdminPw(false);
+    }
+  };
+
+  return (
+    <div className="space-y-4">
+      {mode === 'overview' && (
+        <Card className="p-6 space-y-3">
+          <h2 className="font-bold text-base flex items-center gap-2"><ShieldCheck className="w-4 h-4" style={{ color: 'var(--hs-jade)' }} /> Workspace Security</h2>
+          <div className="grid sm:grid-cols-2 gap-3 text-xs">
+            <div className="p-4 rounded-xl border" style={{ backgroundColor: 'var(--hs-surface-alt)', borderColor: 'var(--hs-border)' }}>
+              <div className="font-bold">Signed-in Account</div>
+              <div className="mt-1" style={{ color: 'var(--hs-muted)' }}>{user?.email}</div>
+            </div>
+            <div className="p-4 rounded-xl border" style={{ backgroundColor: 'var(--hs-surface-alt)', borderColor: 'var(--hs-border)' }}>
+              <div className="font-bold">Two-Factor Auth (MFA)</div>
+              <div className="mt-1"><Badge tone={user?.mfa_enabled ? 'jade' : 'neutral'}>{user?.mfa_enabled ? 'Enabled' : 'Disabled'}</Badge></div>
+            </div>
+          </div>
+          <p className="text-xs" style={{ color: 'var(--hs-muted)' }}>All employer portal endpoints enforce RBAC, company-level tenant isolation, and immutable audit logging.</p>
+        </Card>
+      )}
+
+      {mode === 'change_password' && (
+        <Card className="p-6 space-y-4">
+          <div>
+            <h3 className="font-bold text-sm flex items-center gap-2"><KeyRound className="w-4 h-4" style={{ color: 'var(--hs-saffron)' }} /> Change My Password</h3>
+            <p className="text-xs mt-0.5" style={{ color: 'var(--hs-muted)' }}>Update the password for your account ({user?.email}).</p>
+          </div>
+          <form onSubmit={handleChangeOwnPassword} className="grid sm:grid-cols-3 gap-3 text-xs items-end">
+            <Input label="Current Password" type="password" placeholder="Enter current password" value={currentPw} onChange={(e) => setCurrentPw(e.target.value)} required />
+            <Input label="New Password (min 8)" type="password" placeholder="Enter new password" value={newPw} onChange={(e) => setNewPw(e.target.value)} required />
+            <Input label="Confirm New Password" type="password" placeholder="Re-enter new password" value={confirmPw} onChange={(e) => setConfirmPw(e.target.value)} required />
+            <div className="sm:col-span-3 flex justify-end">
+              <Button size="sm" variant="saffron" type="submit" loading={savingPw}>Update My Password</Button>
+            </div>
+          </form>
+        </Card>
+      )}
+
+      {mode === 'reset_team' && canResetOthers && (
+        <Card className="p-6 space-y-4">
+          <div>
+            <h3 className="font-bold text-sm flex items-center gap-2"><Users className="w-4 h-4 text-indigo-600" /> Reset Department Admin / Team Password</h3>
+            <p className="text-xs mt-0.5" style={{ color: 'var(--hs-muted)' }}>As Owner / Admin / HR, you can reset the login password for any department admin inside your company.</p>
+          </div>
+          <form onSubmit={handleResetMemberPassword} className="grid sm:grid-cols-2 gap-3 text-xs items-end">
+            <Select
+              label="Select Department Admin / Member"
+              value={targetUserId}
+              onChange={(e) => setTargetUserId(e.target.value)}
+              options={[
+                { value: '', label: 'Choose a team member...' },
+                ...members.map((m: any) => ({
+                  value: m.user_id || m.id,
+                  label: `${m.full_name || m.email} — ${m.email} (${String(m.role_code || '').replace(/_/g, ' ')})`,
+                })),
+              ]}
+            />
+            <Input label="New Password (min 8)" type="password" placeholder="Enter new password" value={adminNewPw} onChange={(e) => setAdminNewPw(e.target.value)} required />
+            <div className="sm:col-span-2 flex justify-end">
+              <Button size="sm" variant="outline" type="submit" loading={savingAdminPw} disabled={!targetUserId || adminNewPw.length < 8}>
+                Reset Member Password
+              </Button>
+            </div>
+          </form>
+        </Card>
+      )}
     </div>
   );
 };

@@ -382,7 +382,44 @@ export const DashboardPage: React.FC = () => {
             </section>
           </div>
 
-          {/* 3-Column Top Role Matches Showcase */}
+          {/* 3-Column Top Role Matches Showcase (Locked until Profile is 100% Complete) */}
+          {!dashQ.isLoading && completionPct < 100 ? (
+            <section className="rounded-3xl border-2 border-dashed border-amber-300 bg-amber-50/60 p-6 sm:p-8 text-center space-y-4">
+              <div className="w-12 h-12 rounded-2xl mx-auto flex items-center justify-center bg-amber-100 text-amber-700">
+                <Lock className="w-6 h-6" />
+              </div>
+              <div className="space-y-1">
+                <h2 className="text-lg font-extrabold text-slate-900">Jobs Locked — Complete Your Profile to 100%</h2>
+                <p className="text-xs text-slate-600 max-w-md mx-auto">
+                  Reach <strong>100% profile completion</strong> to unlock matched jobs, live openings, and one-click apply.
+                </p>
+              </div>
+              <div className="w-full max-w-sm mx-auto space-y-1.5">
+                <div className="h-2.5 rounded-full bg-white border border-amber-200 overflow-hidden">
+                  <div className="h-full rounded-full bg-amber-500 transition-all duration-500" style={{ width: `${Math.max(4, completionPct)}%` }} />
+                </div>
+                <div className="text-[11px] font-bold font-mono-num text-amber-800">
+                  {completionPct}% complete · {Math.max(0, 100 - completionPct)}% remaining
+                </div>
+              </div>
+              <div className="flex flex-wrap items-center justify-center gap-2.5">
+                <button
+                  type="button"
+                  onClick={() => nav('/profile')}
+                  className="px-5 py-2.5 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-xs font-extrabold transition shadow-sm"
+                >
+                  Complete My Profile →
+                </button>
+                <button
+                  type="button"
+                  onClick={() => nav('/resumes')}
+                  className="px-4 py-2.5 rounded-xl bg-white hover:bg-slate-50 border border-amber-300 text-slate-800 text-xs font-bold transition"
+                >
+                  Upload Resume
+                </button>
+              </div>
+            </section>
+          ) : (
           <section className="space-y-3">
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-2">
@@ -394,9 +431,9 @@ export const DashboardPage: React.FC = () => {
               </Link>
             </div>
             {recQ.isLoading ? (
-              <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-4"><SkeletonCard /><SkeletonCard /><SkeletonCard /></div>
+              <div className="hs-mobile-snap-row no-scrollbar"><SkeletonCard /><SkeletonCard /><SkeletonCard /></div>
             ) : (
-              <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-4">
+              <div className="hs-mobile-snap-row no-scrollbar">
                 {recs.slice(0, 3).map((job: any) => (
                   <button
                     key={job.id}
@@ -439,11 +476,12 @@ export const DashboardPage: React.FC = () => {
               </div>
             )}
           </section>
+          )}
         </div>
       </section>
 
-      {/* ── Marketplace Explorer Sections directly below Application Progress grid ── */}
-      <MarketplaceExplorerSections />
+      {/* ── Marketplace Explorer Sections directly below Application Progress grid (only when Profile is 100%) ── */}
+      {(dashQ.isLoading || completionPct >= 100) && <MarketplaceExplorerSections />}
     </div>
   );
 };

@@ -1,0 +1,78 @@
+name: HireSphere CD (Deploy to AKS)
+
+on:
+  workflow_run:
+    workflows: ["HireSphere CI (Build, Trivy Scan & Push to ACR)"]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      image_tag:
+        description: "Docker image tag in ACR to deploy (defaults to latest)"
+        required: false
+        default: "latest"
+
+env:
+  AKS_RESOURCE_GROUP: ${{ vars.AKS_RESOURCE_GROUP }}  # e.g. rg-hiresphere-prod
+  AKS_CLUSTER_NAME: ${{ vars.AKS_CLUSTER_NAME }}      # e.g. aks-hiresphere-prod
+  ACR_LOGIN_SERVER: ${{ vars.ACR_LOGIN_SERVER }}      # e.g. acrhiresphereprodab12c.azurecr.io
+  K8S_NAMESPACE: hiresphere
+
+jobs:
+  deploy-aks:
+    name: Update Images & Deploy to AKS
+    if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Determine Image Tag
+        id: meta
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            echo "tag=${{ github.event.inputs.image_tag }}" >> "$GITHUB_OUTPUT"
+          else
+            echo "tag=${{ github.event.workflow_run.head_sha }}" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Log in to Azure
+        uses: azure/login@v2
+        with:
+          creds: ${{ secrets.AZURE_CREDENTIALS }}
+
+      - name: Set AKS Context
+        uses: azure/aks-set-context@v4
+        with:
+          resource-group: ${{ env.AKS_RESOURCE_GROUP }}
+          cluster-name: ${{ env.AKS_CLUSTER_NAME }}
+
+      - name: Ensure Namespace Exists
+        run: kubectl create namespace "${K8S_NAMESPACE}" --dry-run=client -o yaml | kubectl apply -f -
+
+      - name: Apply Base Kubernetes Manifests
+        run: kubectl apply -f infra/kubernetes/hiresphere-stack.yaml
+
+      - name: Update AKS Deployment Images to New Tag (${{ steps.meta.outputs.tag }})
+        run: |
+          TAG="${{ steps.meta.outputs.tag }}"
+          kubectl set image deployment/hiresphere-backend \
+            api="${ACR_LOGIN_SERVER}/hiresphere-backend:${TAG}" \
+            -n "${K8S_NAMESPACE}"
+
+          for svc in hiresphere-candidate hiresphere-employer hiresphere-employee hiresphere-admin; do
+            if kubectl get deployment "${svc}" -n "${K8S_NAMESPACE}" >/dev/null 2>&1; then
+              kubectl set image "deployment/${svc}" \
+                "${svc}=${ACR_LOGIN_SERVER}/${svc}:${TAG}" \
+                -n "${K8S_NAMESPACE}"
+            fi
+          done
+
+      - name: Verify Rollout & Pod Health
+        run: |
+          kubectl rollout status deployment/hiresphere-backend -n "${K8S_NAMESPACE}" --timeout=180s
+          for svc in hiresphere-candidate hiresphere-employer hiresphere-employee hiresphere-admin; do
+            if kubectl get deployment "${svc}" -n "${K8S_NAMESPACE}" >/dev/null 2>&1; then
+              kubectl rollout status "deployment/${svc}" -n "${K8S_NAMESPACE}" --timeout=120s
+            fi
+          done
+          kubectl get pods,svc -n "${K8S_NAMESPACE}"

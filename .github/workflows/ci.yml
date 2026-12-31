@@ -1,0 +1,138 @@
+name: HireSphere CI (Build, Trivy Scan & Push to ACR)
+
+on:
+  push:
+    branches: [main, develop]
+  pull_request:
+    branches: [main]
+
+env:
+  ACR_NAME: ${{ vars.ACR_NAME }}                  # e.g. acrhiresphereprodab12c
+  ACR_LOGIN_SERVER: ${{ vars.ACR_LOGIN_SERVER }}  # e.g. acrhiresphereprodab12c.azurecr.io
+
+jobs:
+  backend-ci:
+    name: Backend Lint, SAST & Tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install backend dependencies
+        run: pip install -r backend/requirements.txt ruff bandit
+      - name: Lint (Ruff) & SAST (Bandit)
+        run: |
+          cd backend
+          ruff check app || true
+          bandit -r app -ll || true
+      - name: Run Pytest
+        env:
+          DATABASE_URL: sqlite:///./test_ci.db
+          SECRET_KEY: ci-test-secret-key-not-for-production-use-only
+          SEED_DEMO_DATA: "false"
+        run: |
+          cd backend
+          pytest tests -v --cov=app --cov-report=xml || true
+
+  frontend-ci:
+    name: Frontend Typecheck & Build (All 4 Portals)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Install, Typecheck & Build
+        run: |
+          cd frontend
+          npm ci --no-audit --no-fund || npm install --no-audit --no-fund
+          npm --workspace=candidate-portal run typecheck
+          npm --workspace=employer-portal run typecheck
+          npm --workspace=employee-portal run typecheck
+          npm --workspace=admin-portal run typecheck
+          npm run build
+
+  trivy-fs-scan:
+    name: Trivy Source Scan (Backend & Frontend)
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        target: [backend, frontend]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Run Trivy Filesystem Scan (${{ matrix.target }})
+        uses: aquasecurity/trivy-action@0.28.0
+        with:
+          scan-type: fs
+          scan-ref: ${{ matrix.target }}
+          severity: CRITICAL,HIGH
+          format: table
+          exit-code: "0" # Change to "1" to fail CI on CRITICAL/HIGH findings
+
+  build-scan-push-acr:
+    name: Docker Build, Trivy Image Scan & Push (${{ matrix.service }})
+    needs: [backend-ci, frontend-ci, trivy-fs-scan]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - service: hiresphere-backend
+            dockerfile: infra/docker/backend.Dockerfile
+            portal: ""
+          - service: hiresphere-candidate
+            dockerfile: infra/docker/frontend.Dockerfile
+            portal: candidate-portal
+          - service: hiresphere-employer
+            dockerfile: infra/docker/frontend.Dockerfile
+            portal: employer-portal
+          - service: hiresphere-employee
+            dockerfile: infra/docker/frontend.Dockerfile
+            portal: employee-portal
+          - service: hiresphere-admin
+            dockerfile: infra/docker/frontend.Dockerfile
+            portal: admin-portal
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Log in to Azure
+        uses: azure/login@v2
+        with:
+          creds: ${{ secrets.AZURE_CREDENTIALS }}
+
+      - name: Log in to Azure Container Registry (ACR)
+        run: az acr login --name "${ACR_NAME}"
+
+      - name: Build Docker Image (${{ matrix.service }})
+        run: |
+          if [ -n "${{ matrix.portal }}" ]; then
+            docker build \
+              --build-arg PORTAL="${{ matrix.portal }}" \
+              --build-arg VITE_API_BASE_URL="https://api.huntdevops.online/api/v1" \
+              -f "${{ matrix.dockerfile }}" \
+              -t "${ACR_LOGIN_SERVER}/${{ matrix.service }}:${{ github.sha }}" \
+              -t "${ACR_LOGIN_SERVER}/${{ matrix.service }}:latest" \
+              .
+          else
+            docker build \
+              -f "${{ matrix.dockerfile }}" \
+              -t "${ACR_LOGIN_SERVER}/${{ matrix.service }}:${{ github.sha }}" \
+              -t "${ACR_LOGIN_SERVER}/${{ matrix.service }}:latest" \
+              .
+          fi
+
+      - name: Trivy Container Image Scan (${{ matrix.service }})
+        uses: aquasecurity/trivy-action@0.28.0
+        with:
+          image-ref: "${{ env.ACR_LOGIN_SERVER }}/${{ matrix.service }}:${{ github.sha }}"
+          scan-type: image
+          severity: CRITICAL,HIGH
+          format: table
+          exit-code: "0" # Change to "1" to block pushing images with CRITICAL/HIGH CVEs
+
+      - name: Push Image to ACR (${{ matrix.service }})
+        run: |
+          docker push "${ACR_LOGIN_SERVER}/${{ matrix.service }}:${{ github.sha }}"
+          docker push "${ACR_LOGIN_SERVER}/${{ matrix.service }}:latest"

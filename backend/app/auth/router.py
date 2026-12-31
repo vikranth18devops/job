@@ -1124,6 +1124,44 @@ def reset_password(payload: ResetPasswordIn, db: Session = Depends(get_db)):
     return ok(None, "Password updated and active sessions revoked")
 
 
+class ChangePasswordIn(BaseModel):
+    current_password: str = Field(..., min_length=1)
+    new_password: str = Field(..., min_length=8, max_length=128)
+
+
+@router.post("/change-password")
+def change_password(
+    payload: ChangePasswordIn,
+    auth: AuthContext = Depends(get_current_auth),
+    db: Session = Depends(get_db),
+):
+    user = db.query(User).filter_by(id=auth.user.id).first()
+    if not user or not verify_password(payload.current_password, user.password_hash or ""):
+        raise AppError("Current password is incorrect.", 400, "INVALID_CURRENT_PASSWORD")
+    if payload.current_password == payload.new_password:
+        raise AppError("New password must be different from your current password.", 400, "SAME_PASSWORD")
+    user.password_hash = hash_password(payload.new_password)
+    from app.core.deps import notify_user
+    notify_user(
+        db,
+        user.id,
+        "password_changed",
+        "Your HireSphere Password Was Changed",
+        (
+            f"Hi {user.full_name},\n\n"
+            f"The password for your account ({user.email}) was successfully changed at "
+            f"{datetime.now(timezone.utc).strftime('%d %b %Y, %H:%M UTC')}.\n\n"
+            f"If you did not make this change, please contact your company administrator or HireSphere Support immediately."
+        ),
+        "/settings",
+        send_email=True,
+        recipient_email=user.email,
+    )
+    log_audit(db, "auth.password.changed", "user", user.id, auth=auth, company_id=auth.company_id)
+    db.commit()
+    return ok({"updated": True, "email_sent_to": user.email}, f"Password changed successfully! Confirmation email sent to {user.email}.")
+
+
 @router.post("/mfa/setup")
 def mfa_setup(auth: AuthContext = Depends(get_current_auth), db: Session = Depends(get_db)):
     secret = generate_totp_secret()
