@@ -1,5 +1,5 @@
 import React, { createContext, useContext, useEffect, useState, useCallback } from 'react';
-import { api, AuthUser, clearSession, getAccessToken, getStoredUser, setSession } from '../lib/api';
+import { api, AuthUser, clearSession, getAccessToken, getStoredUser, setSession, setStoredUser } from '../lib/api';
 
 export type SkinId = 'nokri-azure' | 'aurora-teal' | 'velvet-rose' | 'midnight-copper' | 'pearl-coral' | 'obsidian-gold' | 'botanical-sage' | 'royal-sapphire' | 'cyber-violet' | 'swiss-mono';
 export type LayoutId = 'topnav' | 'sidebar' | 'rail' | 'dock' | 'launchpad';
@@ -436,7 +436,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       const res = await api.get('/auth/me');
       if (res?.data) {
         setUser(res.data);
-        localStorage.setItem('hs_user', JSON.stringify(res.data));
+        setStoredUser(res.data);
       }
     } catch {
       clearSession();

@@ -20,74 +20,92 @@ GENERIC_DOMAINS = {
 
 DEFAULT_DEPARTMENTS_BLUEPRINT = [
     {
-        "name": "Human Resources",
-        "prefix": "hr",
+        "name": "Human Resources Department",
+        "prefix": "hr.manager",
         "code": "HR",
         "role_code": "hr_manager",
-        "title": "HR Head & Manager",
-        "full_name_suffix": "HR Head",
+        "title": "HR Manager",
+        "full_name_suffix": "HR Manager",
         "reports_to": "owner",
+        "reports_to_label": "Owner & Admin",
         "description": "HR operations, policies, employee onboarding, exits, and people management.",
     },
     {
-        "name": "Talent Acquisition",
-        "prefix": "ta",
+        "name": "Human Resources Department",
+        "prefix": "ta.lead",
         "code": "TA",
         "role_code": "recruiter",
-        "title": "Talent Acquisition Lead",
+        "title": "Talent Acquisition (TA) Lead",
         "full_name_suffix": "TA Lead",
         "reports_to": "hr_manager",
+        "reports_to_label": "HR Manager (HR)",
         "description": "End-to-end hiring, job requisitions, screening, interviews, and referrals.",
     },
     {
-        "name": "Background Verification",
-        "prefix": "bgv",
-        "code": "BGV",
-        "role_code": "bgv_executive",
-        "title": "BGV Control Lead",
-        "full_name_suffix": "BGV Officer",
-        "reports_to": "hr_manager",
-        "description": "Dedicated background verification control tower and compliance checks.",
-    },
-    {
-        "name": "Finance & Payroll",
-        "prefix": "finance",
-        "code": "FIN",
-        "role_code": "finance_executive",
-        "title": "Finance & Payroll Head",
-        "full_name_suffix": "Finance Head",
+        "name": "Engineering / Development Department",
+        "prefix": "eng.manager",
+        "code": "ENG",
+        "role_code": "hiring_manager",
+        "title": "Engineering Manager",
+        "full_name_suffix": "Engineering Manager",
         "reports_to": "owner",
-        "description": "Payroll processing, payslips, bank verification, and FnF exit settlements.",
+        "reports_to_label": "Owner & Admin",
+        "description": "Engineering requisitions, technical interviews, and candidate evaluations.",
     },
     {
-        "name": "IT & Assets",
-        "prefix": "it",
-        "code": "IT",
+        "name": "Quality Assurance Department",
+        "prefix": "qa.manager",
+        "code": "QA",
+        "role_code": "hiring_manager",
+        "title": "QA Manager",
+        "full_name_suffix": "QA Manager",
+        "reports_to": "owner",
+        "reports_to_label": "Owner & Admin",
+        "description": "Quality engineering, automation, and QA hiring evaluations.",
+    },
+    {
+        "name": "IT Asset Management Department",
+        "prefix": "it.manager",
+        "code": "ITAM",
         "role_code": "it_executive",
-        "title": "IT & Assets Lead",
-        "full_name_suffix": "IT Lead",
+        "title": "IT Asset Manager",
+        "full_name_suffix": "IT Asset Manager",
         "reports_to": "owner",
+        "reports_to_label": "Owner & Admin",
         "description": "Hardware/software provisioning, SSO access, and IT exit clearances.",
     },
     {
-        "name": "Admin & Facilities",
-        "prefix": "admin.fac",
-        "code": "FAC",
-        "role_code": "admin_executive",
-        "title": "Admin & Facilities Head",
-        "full_name_suffix": "Facilities Head",
+        "name": "Background Verification Department",
+        "prefix": "bgc.manager",
+        "code": "BGC",
+        "role_code": "bgv_executive",
+        "title": "BGC Manager",
+        "full_name_suffix": "BGC Manager",
         "reports_to": "owner",
+        "reports_to_label": "Owner & Admin",
+        "description": "Dedicated background verification control tower and compliance checks.",
+    },
+    {
+        "name": "Administration & Facilities Department",
+        "prefix": "admin.manager",
+        "code": "ADMIN",
+        "role_code": "admin_executive",
+        "title": "Admin & Facilities Manager",
+        "full_name_suffix": "Admin & Facilities Manager",
+        "reports_to": "owner",
+        "reports_to_label": "Owner & Admin",
         "description": "Workspace access cards, seating, and facilities exit clearances.",
     },
     {
-        "name": "Engineering & Hiring",
-        "prefix": "hiring",
-        "code": "ENG",
-        "role_code": "hiring_manager",
-        "title": "Hiring Manager",
-        "full_name_suffix": "Hiring Manager",
+        "name": "Finance & Accounts Department",
+        "prefix": "finance.manager",
+        "code": "FIN",
+        "role_code": "finance_executive",
+        "title": "Finance Manager",
+        "full_name_suffix": "Finance Manager",
         "reports_to": "owner",
-        "description": "Department requisitions, technical interviews, and candidate evaluations.",
+        "reports_to_label": "Owner & Admin",
+        "description": "Payroll processing, payslips, bank verification, and FnF exit settlements.",
     },
 ]
 
@@ -197,7 +215,7 @@ def provision_company_departments_and_admins(
 
         # Create fresh department admin login
         email = _make_unique_email(db, spec["prefix"], slug, domain)
-        temp_password = f"Hire@{spec['code']}2026!{secrets.token_hex(2).upper()}"
+        temp_password = "HireSphere@2026!"
         user = User(
             email=email,
             full_name=f"{company.name} {spec['full_name_suffix']}",
@@ -269,6 +287,54 @@ def provision_company_departments_and_admins(
             value_json=summary,
             description=f"Auto-provisioned departments, admin logins & hierarchy for {company.name}",
         ))
+
+    # Record exempt auto-provisioned dummy user IDs so they NEVER count against package seat quotas
+    dummy_key = f"auto_provisioned_dummy_users:{company.id}"
+    ps_dummy = db.query(PlatformSetting).filter_by(key=dummy_key).first()
+    existing_dummy_ids = set((ps_dummy.value_json or {}).get("user_ids", [])) if (ps_dummy and isinstance(ps_dummy.value_json, dict)) else set()
+    for acct in created_accounts + existing_accounts:
+        u_row = db.query(User).filter_by(email=acct["email"]).first()
+        if u_row and (not owner or u_row.id != owner.id):
+            existing_dummy_ids.add(u_row.id)
+    dummy_payload = {"company_id": company.id, "user_ids": sorted(existing_dummy_ids), "updated_at": now_iso}
+    if ps_dummy:
+        ps_dummy.value_json = dummy_payload
+        flag_modified(ps_dummy, "value_json")
+    else:
+        db.add(PlatformSetting(
+            key=dummy_key,
+            category="org_provision",
+            value_json=dummy_payload,
+            description=f"Auto-provisioned dummy dept manager accounts exempt from package seat limits for {company.name}",
+        ))
+
+    # Auto-seed the company's 8-Department, 56-Role Org Blueprint & map all 8 manager accounts
+    try:
+        import uuid as _uuid
+        from app.employers.org_blueprint import _load as _load_bp, _save as _save_bp
+        ps_bp, bp_depts = _load_bp(db, company.id)
+        for spec in DEFAULT_DEPARTMENTS_BLUEPRINT:
+            u_row = db.query(User).filter_by(email=next((a["email"] for a in created_accounts + existing_accounts if a.get("title") == spec["title"]), "")).first()
+            if not u_row:
+                continue
+            bp_d = next((x for x in bp_depts if x["name"].strip().lower() == spec["name"].strip().lower()), None)
+            if not bp_d:
+                continue
+            bp_r = next((r for r in bp_d.get("roles", []) if r["name"].strip().lower() == spec["title"].strip().lower()), None)
+            if not bp_r:
+                continue
+            assigned = bp_r.setdefault("assigned_employees", [])
+            if not any((a.get("email") or "").lower() == u_row.email.lower() for a in assigned):
+                assigned.append({
+                    "id": f"emp_{_uuid.uuid4().hex[:8]}",
+                    "user_id": u_row.id,
+                    "name": u_row.full_name,
+                    "email": u_row.email,
+                    "reports_to": spec.get("reports_to_label", "Owner & Admin"),
+                })
+        _save_bp(db, ps_bp, bp_depts)
+    except Exception:
+        pass
 
     # Also ensure the company's Global Enterprise Hierarchy setting is initialized
     try:

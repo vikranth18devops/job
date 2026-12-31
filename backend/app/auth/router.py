@@ -575,12 +575,41 @@ def public_company_portal(slug: str, db: Session = Depends(get_db)):
     tier_code = (active_lic.tier if active_lic else None) or ""
     hrms_enabled = True
     max_employees = 20 if tier_code == "company_starter" else (100 if tier_code == "company_growth" else -1)
+    owner_user = db.query(User).filter_by(id=comp.owner_user_id).first() if comp.owner_user_id else None
+    owner_email = (owner_user.email if owner_user else None) or comp.email or ""
+
+    from app.models import Department
+    dept_rows = (
+        db.query(Department)
+        .filter(Department.company_id == comp.id)
+        .order_by(Department.name.asc())
+        .all()
+    )
+    department_logins = []
+    seen_emails = {owner_email.lower()} if owner_email else set()
+    for dept in dept_rows:
+        if not dept.head_user_id:
+            continue
+        head = db.query(User).filter_by(id=dept.head_user_id).first()
+        if not head or not head.email:
+            continue
+        em_low = head.email.lower()
+        if em_low in seen_emails:
+            continue
+        seen_emails.add(em_low)
+        department_logins.append({
+            "department_name": dept.name,
+            "email": head.email,
+            "full_name": head.full_name,
+        })
 
     return ok({
         "id": comp.id,
         "name": comp.name,
         "slug": comp.slug,
         "company_code": comp.company_code,
+        "owner_email": owner_email,
+        "department_logins": department_logins,
         "logo_url": comp.logo_url,
         "brand_color": comp.brand_color or "#0D9488",
         "industry": comp.industry,

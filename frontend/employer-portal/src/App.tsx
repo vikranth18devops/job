@@ -3,7 +3,7 @@ import { Navigate, Route, Routes, useLocation } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import {
   BarChart3, Briefcase, Building2, Calendar, ClipboardCheck, CreditCard, FilePlus2, FileText, Gift,
-  Globe, Kanban, KeyRound, Laptop, LayoutDashboard, LogOut, Megaphone, Plug, Search, Settings, ShieldCheck, SlidersHorizontal,
+  Globe, Kanban, KeyRound, Laptop, LayoutDashboard, LifeBuoy, LogOut, Megaphone, Plug, Search, Settings, ShieldCheck, SlidersHorizontal,
   UserCheck, Users, UsersRound,
 } from 'lucide-react';
 import { api, CompanyLogo, PortalShell, useAuth } from '@hiresphere/shared-ui';
@@ -15,6 +15,7 @@ import { ExitFormalitiesPage } from './pages/ExitFormalitiesPage';
 import { DepartmentClearancePortalPage } from './pages/DepartmentClearancePortalPage';
 import { EmployerAuthPage } from './pages/EmployerAuthPage';
 import { EmployerBroadcastPage } from './pages/EmployerBroadcastPage';
+import { EmployerSupportPage } from './pages/EmployerSupportPage';
 import { EmployerPublicOnboardPage } from './pages/EmployerPublicOnboardPage';
 import { EmployerDashboardPage } from './pages/EmployerDashboardPage';
 import { EmployerAnalyticsPage } from './pages/EmployerAnalyticsPage';
@@ -129,6 +130,7 @@ const ProtectedLayout: React.FC<{ children: React.ReactNode }> = ({ children }) 
     !roles.some((r: string) => ['employer_owner', 'employer_admin', 'hr_manager', 'ta_director', 'master_super_admin', 'platform_admin'].includes(r));
   const canConfigureRecruiter = roles.some((r: string) => ['hr_manager', 'employer_owner', 'master_super_admin', 'platform_admin'].includes(r));
   const canViewFinance = roles.some((r: string) => ['finance_executive', 'employer_owner', 'employer_admin', 'master_super_admin', 'platform_admin'].includes(r));
+  const canAccessSupport = roles.some((r: string) => ['hr_manager', 'master_super_admin', 'platform_admin'].includes(r));
   const recModules: Record<string, boolean> | null = recCfgQ.data?.data?.modules || null;
 
   // BGV Officers get a dedicated BGV Control Tower workspace (segregation of duties)
@@ -154,6 +156,11 @@ const ProtectedLayout: React.FC<{ children: React.ReactNode }> = ({ children }) 
   // Employees only get access to the HRMS portal — block all ATS/Admin routes & menus
   if (isHrmsOnly && location.pathname !== '/hrms') {
     return <Navigate to="/hrms" replace />;
+  }
+
+  // Support & Helpdesk is restricted to Human Resources Department only
+  if (location.pathname === '/support' && !canAccessSupport) {
+    return <Navigate to="/" replace />;
   }
 
   const navItems = isBgvOnly
@@ -208,6 +215,9 @@ const ProtectedLayout: React.FC<{ children: React.ReactNode }> = ({ children }) 
                 : []),
               { to: '/integrations', label: 'Integrations', group: 'Workspace', icon: <span className="w-6 h-6 rounded-lg bg-purple-500/15 text-purple-700 flex items-center justify-center"><Plug className="w-3.5 h-3.5" /></span> },
               { to: '/broadcast', label: 'Broadcast Hub', group: 'Workspace', icon: <span className="w-6 h-6 rounded-lg bg-rose-500/15 text-rose-600 flex items-center justify-center"><Megaphone className="w-3.5 h-3.5" /></span> },
+              ...(canAccessSupport
+                ? [{ to: '/support', label: 'Support & Helpdesk', group: 'Workspace', icon: <span className="w-6 h-6 rounded-lg bg-emerald-500/15 text-emerald-600 flex items-center justify-center"><LifeBuoy className="w-3.5 h-3.5" /></span> }]
+                : []),
               ...(canConfigureRecruiter
                 ? [{ to: '/recruiter-config', label: 'Recruiter Config', group: 'Workspace', icon: <span className="w-6 h-6 rounded-lg bg-orange-500/15 text-orange-700 flex items-center justify-center"><SlidersHorizontal className="w-3.5 h-3.5" /></span> }]
                 : []),
@@ -292,6 +302,7 @@ export default function App() {
       <Route path="/billing" element={<ProtectedLayout><EmployerBillingPage /></ProtectedLayout>} />
       <Route path="/integrations" element={<ProtectedLayout><EmployerIntegrationsPage /></ProtectedLayout>} />
       <Route path="/broadcast" element={<ProtectedLayout><EmployerBroadcastPage /></ProtectedLayout>} />
+      <Route path="/support" element={<ProtectedLayout><EmployerSupportPage /></ProtectedLayout>} />
       <Route path="/recruiter-config" element={<ProtectedLayout><RecruiterConfigPage /></ProtectedLayout>} />
       <Route path="/finance" element={<ProtectedLayout><FinancePortalPage /></ProtectedLayout>} />
       <Route path="/configurations" element={<ProtectedLayout><ConfigurationsPage /></ProtectedLayout>} />

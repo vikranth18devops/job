@@ -2,7 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import {
-  Building2, CalendarClock, Camera, CheckCircle2, CreditCard, Filter, GitFork, ImagePlus, KeyRound,
+  Building2, CalendarClock, Camera, CheckCircle2, CreditCard, Eye, EyeOff, Filter, GitFork, ImagePlus, KeyRound,
   LayoutGrid, List, Mail, MapPin, Pencil, Plus, Search, ShieldCheck, Sparkles,
   Trash2, Upload, UserPlus, Users,
 } from 'lucide-react';
@@ -14,6 +14,7 @@ import { CandidateDetailDrawer } from '../components/CandidateDetailDrawer';
 import { CreateLicensedMemberModal } from '../components/CreateLicensedMemberModal';
 import { CompanyOrgStructureTab } from '../components/CompanyOrgStructureTab';
 import { PlanUpgradeSection } from '../components/PlanUpgradeSection';
+import { OrgBlueprintFlow } from '../components/OrgBlueprintFlow';
 
 export const CompanyProfilePage: React.FC = () => {
   const { toast } = useToast();
@@ -1933,6 +1934,13 @@ export const TeamManagementPage: React.FC = () => {
   const isOwner = !!user?.roles?.some((r: string) => ['employer_owner', 'master_super_admin', 'platform_admin'].includes(r));
   const q = useQuery({ queryKey: ['emp-team'], queryFn: () => api.get('/employers/team') });
   const customRolesQ = useQuery({ queryKey: ['emp-custom-roles'], queryFn: () => api.get('/employers/team/custom-roles') });
+  const bpQ = useQuery({ queryKey: ['emp-org-blueprint'], queryFn: () => api.get('/employers/org-blueprint') });
+  const bpDepartments: any[] = bpQ.data?.data?.departments || [];
+  const bpDeptCount = bpDepartments.length;
+  const bpDeptEnabled = bpDepartments.filter((d: any) => d.enabled).length;
+  const bpRoleCount = bpDepartments.reduce((s: number, d: any) => s + (d.roles || []).length, 0);
+  const bpRoleEnabled = bpDepartments.reduce((s: number, d: any) => s + (d.enabled ? (d.roles || []).filter((r: any) => r.enabled).length : 0), 0);
+  const bpMappedCount = bpDepartments.reduce((s: number, d: any) => s + (d.roles || []).reduce((s2: number, r: any) => s2 + (r.assigned_employees || []).length, 0), 0);
   const [email, setEmail] = useState('');
   const [role, setRole] = useState('recruiter');
   const [createOpen, setCreateOpen] = useState(false);
@@ -1997,6 +2005,17 @@ export const TeamManagementPage: React.FC = () => {
       qc.invalidateQueries({ queryKey: ['emp-team'] });
       qc.invalidateQueries({ queryKey: ['emp-departments'] });
       qc.invalidateQueries({ queryKey: ['emp-custom-roles'] });
+    },
+    onError: (e: any) => toast(e.message, 'error'),
+  });
+
+  const deleteMemberMut = useMutation({
+    mutationFn: (memberId: string) => api.del(`/employers/team/${memberId}`),
+    onSuccess: (r: any) => {
+      toast(r?.message || 'Role removed from Org Flow', 'info');
+      qc.invalidateQueries({ queryKey: ['emp-team'] });
+      qc.invalidateQueries({ queryKey: ['emp-team-sec'] });
+      qc.invalidateQueries({ queryKey: ['emp-departments'] });
     },
     onError: (e: any) => toast(e.message, 'error'),
   });
@@ -2166,65 +2185,90 @@ export const TeamManagementPage: React.FC = () => {
         </div>
       </header>
 
-      {/* Plan Role-Based License Quota Strip (Company Verified Gate + Create TA Director / Recruiter) */}
-      <Card className="p-4 flex flex-col xl:flex-row xl:items-center justify-between gap-4">
-        <div className="space-y-1.5">
+      {/* Plan Role-Based License Quota & Org Counts Grid */}
+      <Card className="p-4 sm:p-5 space-y-4">
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
           <div className="flex items-center gap-2 flex-wrap">
             <Badge tone={isCompanyVerified ? 'jade' : 'rose'} dot>
               {isCompanyVerified ? 'Verified by Master Admin — Creation Enabled' : 'Pending Master Admin Verification — Creation Locked'}
             </Badge>
             <Badge tone="indigo">{planName}</Badge>
           </div>
-          {roleLicenses && (
-            <div className="flex items-center gap-2.5 flex-wrap pt-0.5 text-[11px]">
-              {(['company_owner', 'ta_director', 'recruiter'] as const).map((k) => {
-                const rl = roleLicenses[k];
-                if (!rl) return null;
-                return (
-                  <span
-                    key={k}
-                    className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border font-semibold"
-                    style={{
-                      backgroundColor: rl.at_limit ? 'var(--hs-rose-soft)' : 'var(--hs-surface-alt)',
-                      borderColor: rl.at_limit ? 'var(--hs-rose)' : 'var(--hs-border)',
-                    }}
-                  >
-                    <span className="font-mono-num text-[9.5px] font-extrabold opacity-70">{rl.key_prefix}</span>
-                    <span>{rl.label}:</span>
-                    <strong className="font-mono-num">{rl.used_seats}/{rl.licensed_seats === -1 ? '∞' : rl.licensed_seats}</strong>
-                  </span>
-                );
-              })}
-            </div>
-          )}
-        </div>
-
-        <div className="flex items-center gap-2 flex-wrap shrink-0">
-          {isOwner && (
+          <div className="flex items-center gap-2 flex-wrap shrink-0">
+            {isOwner && (
+              <Button
+                size="sm"
+                variant="outline"
+                disabled={!isCompanyVerified || !!roleLicenses?.ta_director?.at_limit}
+                onClick={() => { setCreateRoleDefault('ta_director'); setCreateOpen(true); }}
+                title={!isCompanyVerified ? 'Company must be verified by Master Admin first' : roleLicenses?.ta_director?.at_limit ? 'TA Director license limit reached — upgrade plan' : 'Create licensed TA Director account'}
+              >
+                <UserPlus className="w-3.5 h-3.5" /> + Create TA Director
+              </Button>
+            )}
             <Button
               size="sm"
-              variant="outline"
-              disabled={!isCompanyVerified || !!roleLicenses?.ta_director?.at_limit}
-              onClick={() => { setCreateRoleDefault('ta_director'); setCreateOpen(true); }}
-              title={!isCompanyVerified ? 'Company must be verified by Master Admin first' : roleLicenses?.ta_director?.at_limit ? 'TA Director license limit reached — upgrade plan' : 'Create licensed TA Director account'}
+              variant="saffron"
+              disabled={!isCompanyVerified || !!roleLicenses?.recruiter?.at_limit}
+              onClick={() => { setCreateRoleDefault('recruiter'); setCreateOpen(true); }}
+              title={!isCompanyVerified ? 'Company must be verified by Master Admin first' : roleLicenses?.recruiter?.at_limit ? 'Recruiter license limit reached — upgrade plan' : 'Create licensed Recruiter account'}
             >
-              <UserPlus className="w-3.5 h-3.5" /> + Create TA Director
+              <UserPlus className="w-3.5 h-3.5" /> + Create Recruiter
             </Button>
-          )}
-          <Button
-            size="sm"
-            variant="saffron"
-            disabled={!isCompanyVerified || !!roleLicenses?.recruiter?.at_limit}
-            onClick={() => { setCreateRoleDefault('recruiter'); setCreateOpen(true); }}
-            title={!isCompanyVerified ? 'Company must be verified by Master Admin first' : roleLicenses?.recruiter?.at_limit ? 'Recruiter license limit reached — upgrade plan' : 'Create licensed Recruiter account'}
-          >
-            <UserPlus className="w-3.5 h-3.5" /> + Create Recruiter
-          </Button>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5">
+          {/* Org Blueprint Live Counts */}
+          <div className="rounded-xl border p-3 space-y-0.5" style={{ backgroundColor: 'var(--hs-surface-alt)', borderColor: 'var(--hs-border)' }}>
+            <div className="text-[10px] font-bold uppercase tracking-wider" style={{ color: 'var(--hs-muted)' }}>Departments</div>
+            <div className="text-xl font-black font-mono-num" style={{ color: '#4F46E5' }}>{bpDeptCount}</div>
+            <div className="text-[10px]" style={{ color: 'var(--hs-muted)' }}>{bpDeptEnabled} active</div>
+          </div>
+          <div className="rounded-xl border p-3 space-y-0.5" style={{ backgroundColor: 'var(--hs-surface-alt)', borderColor: 'var(--hs-border)' }}>
+            <div className="text-[10px] font-bold uppercase tracking-wider" style={{ color: 'var(--hs-muted)' }}>Roles</div>
+            <div className="text-xl font-black font-mono-num" style={{ color: '#0EA5E9' }}>{bpRoleCount}</div>
+            <div className="text-[10px]" style={{ color: 'var(--hs-muted)' }}>{bpRoleEnabled} enabled</div>
+          </div>
+          <div className="rounded-xl border p-3 space-y-0.5" style={{ backgroundColor: 'var(--hs-surface-alt)', borderColor: 'var(--hs-border)' }}>
+            <div className="text-[10px] font-bold uppercase tracking-wider" style={{ color: 'var(--hs-muted)' }}>Employees</div>
+            <div className="text-xl font-black font-mono-num" style={{ color: '#10B981' }}>{members.length}</div>
+            <div className="text-[10px]" style={{ color: 'var(--hs-muted)' }}>{bpMappedCount} mapped in tree</div>
+          </div>
+
+          {/* License Seat Quotas */}
+          {(['company_owner', 'ta_director', 'recruiter'] as const).map((k) => {
+            const rl = roleLicenses?.[k];
+            if (!rl) return null;
+            return (
+              <div
+                key={k}
+                className="rounded-xl border p-3 space-y-0.5"
+                style={{
+                  backgroundColor: rl.at_limit ? 'var(--hs-rose-soft)' : 'var(--hs-surface-alt)',
+                  borderColor: rl.at_limit ? 'var(--hs-rose)' : 'var(--hs-border)',
+                }}
+              >
+                <div className="flex items-center justify-between gap-1">
+                  <span className="text-[10px] font-bold uppercase tracking-wider truncate" style={{ color: 'var(--hs-muted)' }}>{rl.label}</span>
+                  <span className="font-mono-num text-[9px] font-extrabold opacity-70 shrink-0">{rl.key_prefix}</span>
+                </div>
+                <div className="text-xl font-black font-mono-num">
+                  {rl.used_seats}/{rl.licensed_seats === -1 ? '∞' : rl.licensed_seats}
+                </div>
+                <div className="text-[10px]" style={{ color: rl.at_limit ? 'var(--hs-rose)' : 'var(--hs-muted)' }}>
+                  {rl.at_limit ? 'Limit reached' : 'Seats used'}
+                </div>
+              </div>
+            );
+          })}
         </div>
       </Card>
 
-      {/* Interactive Level Filter Cards */}
-      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5">
+      {viewMode !== 'orgflow' && (
+        <>
+          {/* Interactive Level Filter Cards */}
+          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5">
         <button
           type="button"
           onClick={() => setLevelFilter('all')}
@@ -2299,222 +2343,66 @@ export const TeamManagementPage: React.FC = () => {
           </div>
         </div>
       </Card>
+        </>
+      )}
 
       {viewMode === 'orgflow' ? (
-        /* MICROSOFT TEAMS-STYLE ORG CHART FLOW */
-        <Card className="p-6 overflow-x-auto" style={{ backgroundColor: 'var(--hs-surface-alt)' }}>
-          {(() => {
-            const rootLvl = LEVELS[0];
-            const rootMembers = filteredMembers.filter((m) => rootLvl.roles.includes(m.role_code));
-            const branchLevels = visibleLevels.filter((l) => l.id !== 'L1');
-            const showRoot = levelFilter === 'all' || levelFilter === 'L1';
-
-            const renderPersonNode = (m: any, lvl: typeof LEVELS[number], isRoot = false) => {
-              const isCustom = customRoles.some((r) => r.code === m.role_code);
-              const isActive = m.is_active !== false;
-              return (
-                <div
-                  key={m.id}
-                  className={`rounded-xl border text-left transition hover:shadow-md relative overflow-hidden ${isRoot ? 'w-72' : 'w-full min-w-[205px]'}`}
-                  style={{
-                    backgroundColor: 'var(--hs-surface-solid)',
-                    borderColor: isRoot ? lvl.accent : 'var(--hs-border)',
-                    boxShadow: isRoot ? '0 8px 24px -10px rgba(15,23,42,0.18)' : '0 1px 3px rgba(15,23,42,0.06)',
-                  }}
-                >
-                  <div className="h-1 w-full" style={{ backgroundColor: lvl.accent }} />
-                  <div className="p-3.5 space-y-2">
-                    <div className="flex items-start justify-between gap-2">
+        /* DYNAMIC DEPARTMENT & ROLES BLUEPRINT ORG FLOW */
+        (() => {
+          const rootLvl = LEVELS[0];
+          const rootMembers = filteredMembers.filter((m) => rootLvl.roles.includes(m.role_code));
+          const ownerNode = (
+            <div className="flex flex-col items-center">
+              <div
+                className="inline-flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-widest mb-2 px-2.5 py-0.5 rounded-full border"
+                style={{ backgroundColor: 'var(--hs-surface-solid)', borderColor: rootLvl.accent, color: rootLvl.accent }}
+              >
+                {rootLvl.code} · {rootLvl.name}
+              </div>
+              {rootMembers.length > 0 ? (
+                <div className="flex items-center justify-center gap-3 flex-wrap">
+                  {rootMembers.map((m) => (
+                    <div
+                      key={m.id}
+                      className="w-72 rounded-xl border p-3.5 flex items-center justify-between gap-2 shadow-sm"
+                      style={{ backgroundColor: 'var(--hs-surface-solid)', borderColor: rootLvl.accent }}
+                    >
                       <div className="flex items-center gap-2.5 min-w-0">
-                        <div className="relative shrink-0">
-                          <div
-                            className={`${isRoot ? 'w-11 h-11 text-sm' : 'w-9 h-9 text-xs'} rounded-full flex items-center justify-center font-extrabold text-white`}
-                            style={{ backgroundColor: lvl.accent }}
-                          >
-                            {(m.full_name || 'M').slice(0, 2).toUpperCase()}
-                          </div>
-                          <span
-                            className="absolute -bottom-0.5 -right-0.5 w-3 h-3 rounded-full border-2"
-                            style={{
-                              borderColor: 'var(--hs-surface-solid)',
-                              backgroundColor: isActive ? '#10B981' : '#94A3B8',
-                            }}
-                            title={isActive ? 'Active' : 'Inactive'}
-                          />
+                        <div
+                          className="w-10 h-10 rounded-full flex items-center justify-center font-extrabold text-xs text-white shrink-0"
+                          style={{ backgroundColor: rootLvl.accent }}
+                        >
+                          {(m.full_name || 'O').slice(0, 2).toUpperCase()}
                         </div>
                         <div className="min-w-0">
-                          <div className="font-bold text-[13px] truncate" style={{ color: 'var(--hs-ink)' }}>
-                            {m.full_name}
-                          </div>
-                          <div className="text-[11px] font-semibold truncate" style={{ color: lvl.accent }}>
+                          <div className="font-bold text-xs truncate">{m.full_name}</div>
+                          <div className="text-[10.5px] font-semibold truncate" style={{ color: rootLvl.accent }}>
                             {m.title || roleLabel(m.role_code)}
                           </div>
+                          <div className="text-[10px] truncate" style={{ color: 'var(--hs-muted)' }}>{m.email}</div>
                         </div>
                       </div>
                       <button
                         type="button"
                         onClick={() => openEditMember(m)}
-                        className="p-1 rounded-md border hover:opacity-80 shrink-0"
+                        className="p-1.5 rounded-md border hover:opacity-80 shrink-0"
                         style={{ borderColor: 'var(--hs-border)', color: 'var(--hs-muted)' }}
-                        title="Edit position & role"
+                        title="Edit Owner / Admin"
                       >
                         <Pencil className="w-3 h-3" />
                       </button>
                     </div>
-                    <div className="text-[10.5px] flex items-center gap-1 truncate" style={{ color: 'var(--hs-muted)' }}>
-                      <Mail className="w-3 h-3 shrink-0" />
-                      <span className="truncate">{m.email}</span>
-                    </div>
-                    <div className="pt-1.5 border-t flex items-center justify-between gap-2 text-[10px]" style={{ borderColor: 'var(--hs-border)' }}>
-                      <span className="font-bold px-2 py-0.5 rounded-full" style={{ backgroundColor: lvl.soft, color: lvl.accent }}>
-                        {lvl.code} · {roleLabel(m.role_code)}
-                      </span>
-                      {isCustom && (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            const cr = customRoles.find((r) => r.code === m.role_code);
-                            if (cr) openEditRole(cr);
-                          }}
-                          className="font-bold underline"
-                          style={{ color: lvl.accent }}
-                        >
-                          Edit Role
-                        </button>
-                      )}
-                    </div>
-                  </div>
+                  ))}
                 </div>
-              );
-            };
-
-            return (
-              <div className="min-w-[680px] flex flex-col items-center py-2">
-                {/* TOP ROOT LEADERSHIP TIER (L1) */}
-                {showRoot && (
-                  <div className="flex flex-col items-center">
-                    <div className="inline-flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-widest mb-2.5 px-2.5 py-0.5 rounded-full border" style={{ backgroundColor: 'var(--hs-surface-solid)', borderColor: rootLvl.accent, color: rootLvl.accent }}>
-                      {rootLvl.code} · {rootLvl.name}
-                    </div>
-                    {rootMembers.length > 0 ? (
-                      <div className="flex items-center justify-center gap-4 flex-wrap">
-                        {rootMembers.map((m) => renderPersonNode(m, rootLvl, true))}
-                      </div>
-                    ) : (
-                      <button
-                        type="button"
-                        onClick={() => setRole(rootLvl.defaultInviteRole)}
-                        className="w-72 p-4 rounded-xl border-2 border-dashed text-xs font-bold hover:opacity-80"
-                        style={{ borderColor: rootLvl.accent, color: rootLvl.accent, backgroundColor: 'var(--hs-surface-solid)' }}
-                      >
-                        + Add Executive Lead (L1)
-                      </button>
-                    )}
-                  </div>
-                )}
-
-                {/* VERTICAL TRUNK LINE FROM L1 TO BRANCHES */}
-                {showRoot && branchLevels.length > 0 && (
-                  <div className="flex flex-col items-center">
-                    <div className="w-0.5 h-7" style={{ backgroundColor: 'var(--hs-border)' }} />
-                    <div
-                      className="w-6 h-6 rounded-full border flex items-center justify-center text-[10px] font-extrabold font-mono-num"
-                      style={{ backgroundColor: 'var(--hs-surface-solid)', borderColor: 'var(--hs-border)', color: 'var(--hs-ink)' }}
-                      title="Direct report groups"
-                    >
-                      {filteredMembers.length - rootMembers.length}
-                    </div>
-                    <div className="w-0.5 h-6" style={{ backgroundColor: 'var(--hs-border)' }} />
-                  </div>
-                )}
-
-                {/* HORIZONTAL BRANCH RAIL & DIRECT REPORT COLUMNS */}
-                {branchLevels.length > 0 && (
-                  <div className="w-full relative">
-                    {/* Horizontal connector bar spanning inner column centers */}
-                    {branchLevels.length > 1 && (
-                      <div
-                        className="h-0.5 mx-auto"
-                        style={{
-                          width: `${((branchLevels.length - 1) / branchLevels.length) * 100}%`,
-                          backgroundColor: 'var(--hs-border)',
-                        }}
-                      />
-                    )}
-
-                    <div
-                      className="grid gap-4 items-start"
-                      style={{ gridTemplateColumns: `repeat(${branchLevels.length}, minmax(210px, 1fr))` }}
-                    >
-                      {branchLevels.map((lvl) => {
-                        const tierMembers = filteredMembers.filter((m) => getLevelMeta(m.role_code).id === lvl.id);
-                        return (
-                          <div key={lvl.id} className="flex flex-col items-center">
-                            {/* Short vertical stem down into branch header */}
-                            <div className="w-0.5 h-5" style={{ backgroundColor: 'var(--hs-border)' }} />
-
-                            {/* Branch Header Node */}
-                            <div
-                              className="w-full rounded-xl border px-3 py-2.5 flex items-center justify-between gap-2"
-                              style={{ backgroundColor: 'var(--hs-surface-solid)', borderColor: lvl.accent }}
-                            >
-                              <div className="min-w-0">
-                                <div className="flex items-center gap-1.5">
-                                  <span className="font-mono-num text-[10px] font-extrabold px-1.5 py-0.5 rounded" style={{ backgroundColor: lvl.soft, color: lvl.accent }}>
-                                    {lvl.code}
-                                  </span>
-                                  <span className="text-xs font-extrabold truncate" style={{ color: 'var(--hs-ink)' }}>
-                                    {lvl.name.split(' ')[0]}
-                                  </span>
-                                </div>
-                                <div className="text-[10px] truncate mt-0.5 font-mono-num" style={{ color: 'var(--hs-muted)' }}>
-                                  {tierMembers.filter((m) => m.is_active !== false).length} active / {tierMembers.length} total
-                                </div>
-                              </div>
-                              <button
-                                type="button"
-                                onClick={() => setRole(lvl.defaultInviteRole)}
-                                className="w-6 h-6 rounded-full border flex items-center justify-center shrink-0 hover:opacity-80"
-                                style={{ borderColor: lvl.accent, color: lvl.accent, backgroundColor: lvl.soft }}
-                                title={`Pre-select ${lvl.name} in Invite bar`}
-                              >
-                                <Plus className="w-3 h-3" />
-                              </button>
-                            </div>
-
-                            {/* Vertical connector spine between members in this column */}
-                            <div className="w-full flex flex-col items-center">
-                              {tierMembers.map((m) => (
-                                <React.Fragment key={m.id}>
-                                  <div className="w-0.5 h-3" style={{ backgroundColor: 'var(--hs-border)' }} />
-                                  {renderPersonNode(m, lvl)}
-                                </React.Fragment>
-                              ))}
-                              {tierMembers.length === 0 && (
-                                <>
-                                  <div className="w-0.5 h-3" style={{ backgroundColor: 'var(--hs-border)' }} />
-                                  <button
-                                    type="button"
-                                    onClick={() => setRole(lvl.defaultInviteRole)}
-                                    className="w-full rounded-xl border border-dashed py-4 px-3 text-center text-[11px] font-semibold hover:opacity-80 transition"
-                                    style={{ borderColor: 'var(--hs-border)', color: 'var(--hs-muted)', backgroundColor: 'var(--hs-surface-solid)' }}
-                                  >
-                                    No members yet<br />
-                                    <span style={{ color: lvl.accent }}>+ Invite {lvl.code}</span>
-                                  </button>
-                                </>
-                              )}
-                            </div>
-                          </div>
-                        );
-                      })}
-                    </div>
-                  </div>
-                )}
-              </div>
-            );
-          })()}
-        </Card>
+              ) : (
+                <div className="px-5 py-3 rounded-xl border border-dashed text-xs font-semibold" style={{ borderColor: rootLvl.accent, color: rootLvl.accent }}>
+                  Owner &amp; Admin
+                </div>
+              )}
+            </div>
+          );
+          return <OrgBlueprintFlow ownerNode={ownerNode} />;
+        })()
       ) : viewMode === 'hierarchy' ? (
         /* ORG HIERARCHY BY LEVEL & POSITION */
         <div className="relative pl-5 space-y-4">
@@ -2931,9 +2819,11 @@ const AccountSecuritySection: React.FC<{ mode: 'overview' | 'change_password' | 
   const [confirmPw, setConfirmPw] = useState('');
   const [savingPw, setSavingPw] = useState(false);
 
-  const [targetUserId, setTargetUserId] = useState('');
-  const [adminNewPw, setAdminNewPw] = useState('');
-  const [savingAdminPw, setSavingAdminPw] = useState(false);
+  const [teamSearch, setTeamSearch] = useState('');
+  const [deptFilter, setDeptFilter] = useState('all');
+  const [rowPasswords, setRowPasswords] = useState<Record<string, string>>({});
+  const [rowVisible, setRowVisible] = useState<Record<string, boolean>>({});
+  const [rowSavingId, setRowSavingId] = useState<string | null>(null);
 
   const teamQ = useQuery({
     queryKey: ['emp-team-sec'],
@@ -2941,6 +2831,22 @@ const AccountSecuritySection: React.FC<{ mode: 'overview' | 'change_password' | 
     enabled: canResetOthers,
   });
   const members: any[] = teamQ.data?.data?.members || teamQ.data?.data || [];
+  const departmentOptions = Array.from(
+    new Set(
+      members
+        .map((m: any) => String(m.department_name || m.department || '').trim())
+        .filter(Boolean)
+    )
+  ).sort();
+  const filteredMembers = members.filter((m: any) => {
+    const dept = String(m.department_name || m.department || '').trim();
+    if (deptFilter !== 'all' && dept !== deptFilter) return false;
+    const q = teamSearch.trim().toLowerCase();
+    if (!q) return true;
+    return [m.full_name, m.email, m.role_code, dept]
+      .filter(Boolean)
+      .some((v) => String(v).toLowerCase().includes(q));
+  });
 
   const handleChangeOwnPassword = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -2966,25 +2872,21 @@ const AccountSecuritySection: React.FC<{ mode: 'overview' | 'change_password' | 
     }
   };
 
-  const handleResetMemberPassword = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!targetUserId) {
-      toast('Select a department admin or team member.', 'error');
-      return;
-    }
-    if (adminNewPw.length < 8) {
+  const handleResetRowPassword = async (uid: string, label: string) => {
+    const pw = rowPasswords[uid] || '';
+    if (pw.length < 8) {
       toast('New password must be at least 8 characters.', 'error');
       return;
     }
-    setSavingAdminPw(true);
+    setRowSavingId(uid);
     try {
-      const r = await api.post(`/employers/members/${targetUserId}/reset-password`, { new_password: adminNewPw });
-      toast(r?.message || 'Member password updated!', 'success');
-      setAdminNewPw('');
+      const r = await api.post(`/employers/members/${uid}/reset-password`, { new_password: pw });
+      toast(r?.message || `Password reset for ${label}. Email notification sent.`, 'success');
+      setRowPasswords((prev) => ({ ...prev, [uid]: '' }));
     } catch (err: any) {
       toast(err?.message || 'Could not reset password.', 'error');
     } finally {
-      setSavingAdminPw(false);
+      setRowSavingId(null);
     }
   };
 
@@ -3025,31 +2927,134 @@ const AccountSecuritySection: React.FC<{ mode: 'overview' | 'change_password' | 
       )}
 
       {mode === 'reset_team' && canResetOthers && (
-        <Card className="p-6 space-y-4">
-          <div>
-            <h3 className="font-bold text-sm flex items-center gap-2"><Users className="w-4 h-4 text-indigo-600" /> Reset Department Admin / Team Password</h3>
-            <p className="text-xs mt-0.5" style={{ color: 'var(--hs-muted)' }}>As Owner / Admin / HR, you can reset the login password for any department admin inside your company.</p>
-          </div>
-          <form onSubmit={handleResetMemberPassword} className="grid sm:grid-cols-2 gap-3 text-xs items-end">
-            <Select
-              label="Select Department Admin / Member"
-              value={targetUserId}
-              onChange={(e) => setTargetUserId(e.target.value)}
-              options={[
-                { value: '', label: 'Choose a team member...' },
-                ...members.map((m: any) => ({
-                  value: m.user_id || m.id,
-                  label: `${m.full_name || m.email} — ${m.email} (${String(m.role_code || '').replace(/_/g, ' ')})`,
-                })),
-              ]}
-            />
-            <Input label="New Password (min 8)" type="password" placeholder="Enter new password" value={adminNewPw} onChange={(e) => setAdminNewPw(e.target.value)} required />
-            <div className="sm:col-span-2 flex justify-end">
-              <Button size="sm" variant="outline" type="submit" loading={savingAdminPw} disabled={!targetUserId || adminNewPw.length < 8}>
-                Reset Member Password
-              </Button>
+        <Card className="p-4 sm:p-5 space-y-3">
+          <div className="flex flex-wrap items-start justify-between gap-2.5">
+            <div className="min-w-0">
+              <h3 className="font-bold text-sm flex items-center gap-2"><Users className="w-4 h-4 text-indigo-600 shrink-0" /> Reset Department Admin / Team Password</h3>
+              <p className="text-[11px] mt-0.5" style={{ color: 'var(--hs-muted)' }}>
+                Reset logins for any team member. Existing passwords are one-way hashed (encrypted) and cannot be revealed.
+              </p>
             </div>
-          </form>
+            <div className="flex flex-wrap items-center gap-2">
+              <select
+                value={deptFilter}
+                onChange={(e) => setDeptFilter(e.target.value)}
+                aria-label="Filter by department"
+                className="px-2.5 py-1.5 rounded-lg border text-[11px] font-semibold bg-white outline-none max-w-[165px]"
+                style={{ borderColor: 'var(--hs-border)' }}
+              >
+                <option value="all">All Departments</option>
+                {departmentOptions.map((d) => (
+                  <option key={d} value={d}>{d}</option>
+                ))}
+              </select>
+              <div className="relative">
+                <Search className="w-3.5 h-3.5 absolute left-2 top-1/2 -translate-y-1/2 text-slate-400" />
+                <input
+                  value={teamSearch}
+                  onChange={(e) => setTeamSearch(e.target.value)}
+                  placeholder="Search member..."
+                  className="pl-7 pr-2.5 py-1.5 rounded-lg border text-[11px] bg-white outline-none w-40 sm:w-44"
+                  style={{ borderColor: 'var(--hs-border)' }}
+                />
+              </div>
+              <Badge tone="indigo">{filteredMembers.length}</Badge>
+            </div>
+          </div>
+
+          <div className="rounded-xl border overflow-hidden" style={{ borderColor: 'var(--hs-border)' }}>
+            <table className="w-full table-fixed text-[11px]">
+              <thead>
+                <tr className="text-left text-[10px] uppercase tracking-wider font-extrabold" style={{ backgroundColor: 'var(--hs-surface-alt)', color: 'var(--hs-muted)' }}>
+                  <th className="py-2 px-2.5 border-b w-[28%]" style={{ borderColor: 'var(--hs-border)' }}>Member / Email</th>
+                  <th className="py-2 px-2 border-b w-[15%]" style={{ borderColor: 'var(--hs-border)' }}>Role</th>
+                  <th className="py-2 px-2 border-b w-[14%]" style={{ borderColor: 'var(--hs-border)' }}>Department</th>
+                  <th className="py-2 px-2 border-b w-[13%]" style={{ borderColor: 'var(--hs-border)' }}>Existing</th>
+                  <th className="py-2 px-2 border-b w-[20%]" style={{ borderColor: 'var(--hs-border)' }}>New Password</th>
+                  <th className="py-2 px-2.5 border-b w-[10%] text-right" style={{ borderColor: 'var(--hs-border)' }}>Action</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y" style={{ borderColor: 'var(--hs-border)' }}>
+                {teamQ.isLoading ? (
+                  <tr><td colSpan={6} className="py-6 text-center" style={{ color: 'var(--hs-muted)' }}>Loading team members...</td></tr>
+                ) : filteredMembers.length === 0 ? (
+                  <tr><td colSpan={6} className="py-6 text-center" style={{ color: 'var(--hs-muted)' }}>No matching team members found.</td></tr>
+                ) : (
+                  filteredMembers.map((m: any) => {
+                    const uid = String(m.user_id || m.id);
+                    const name = m.full_name || m.email || 'Member';
+                    const initials = name.split(' ').filter(Boolean).slice(0, 2).map((w: string) => w[0].toUpperCase()).join('');
+                    const pwVal = rowPasswords[uid] || '';
+                    const isVis = !!rowVisible[uid];
+                    const roleLabel = String(m.role_code || '').replace(/_/g, ' ') || 'Member';
+                    const deptLabel = m.department_name || m.department || '—';
+                    return (
+                      <tr key={uid} className="hover:bg-slate-50/70 transition-colors">
+                        <td className="py-2 px-2.5 align-middle">
+                          <div className="flex items-center gap-2 min-w-0">
+                            <span className="w-6 h-6 rounded-full bg-indigo-100 text-indigo-700 font-extrabold text-[9.5px] inline-flex items-center justify-center shrink-0">
+                              {initials}
+                            </span>
+                            <div className="min-w-0">
+                              <div className="font-bold truncate leading-tight">{name}</div>
+                              <div className="font-mono-num text-[10px] truncate" style={{ color: 'var(--hs-muted)' }} title={m.email}>{m.email}</div>
+                            </div>
+                          </div>
+                        </td>
+                        <td className="py-2 px-2 align-middle">
+                          <Badge tone={m.role_code === 'employer_owner' ? 'saffron' : m.role_code === 'employer_admin' ? 'indigo' : 'neutral'}>
+                            <span className="truncate block max-w-full">{roleLabel}</span>
+                          </Badge>
+                        </td>
+                        <td className="py-2 px-2 align-middle truncate" style={{ color: 'var(--hs-muted)' }} title={deptLabel}>
+                          {deptLabel}
+                        </td>
+                        <td className="py-2 px-2 align-middle">
+                          <span
+                            className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-slate-100 text-slate-500 font-mono-num text-[10px] border border-slate-200"
+                            title="Passwords are stored as one-way encrypted hashes and cannot be viewed in plain text."
+                          >
+                            ••••••••
+                          </span>
+                        </td>
+                        <td className="py-2 px-2 align-middle">
+                          <div className="relative">
+                            <input
+                              type={isVis ? 'text' : 'password'}
+                              value={pwVal}
+                              onChange={(e) => setRowPasswords((prev) => ({ ...prev, [uid]: e.target.value }))}
+                              placeholder="Min 8 chars"
+                              className="w-full pr-6 pl-2 py-1 rounded-md border text-[11px] bg-white outline-none focus:border-indigo-400"
+                              style={{ borderColor: 'var(--hs-border)' }}
+                            />
+                            <button
+                              type="button"
+                              onClick={() => setRowVisible((prev) => ({ ...prev, [uid]: !prev[uid] }))}
+                              className="absolute right-1.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600"
+                              title={isVis ? 'Hide password' : 'Show password'}
+                            >
+                              {isVis ? <EyeOff className="w-3 h-3" /> : <Eye className="w-3 h-3" />}
+                            </button>
+                          </div>
+                        </td>
+                        <td className="py-2 px-2.5 align-middle text-right">
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            loading={rowSavingId === uid}
+                            disabled={pwVal.length < 8 || rowSavingId === uid}
+                            onClick={() => handleResetRowPassword(uid, name)}
+                          >
+                            Reset
+                          </Button>
+                        </td>
+                      </tr>
+                    );
+                  })
+                )}
+              </tbody>
+            </table>
+          </div>
         </Card>
       )}
     </div>

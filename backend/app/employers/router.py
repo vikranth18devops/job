@@ -774,6 +774,7 @@ def update_department_rich(dept_id: str, payload: RichDepartmentIn, auth: AuthCo
 def delete_department_rich(
     dept_id: str,
     reassign_to: Optional[str] = None,
+    remove_members: bool = False,
     auth: AuthContext = Depends(require_permission("company:team_manage")),
     db: Session = Depends(get_db),
 ):
@@ -781,21 +782,40 @@ def delete_department_rich(
     d = db.query(Department).filter_by(id=dept_id, company_id=cid).first()
     if not d:
         raise AppError("Department not found", 404, "NOT_FOUND")
+    comp = db.query(Company).filter_by(id=cid).first()
+    owner_uid = comp.owner_user_id if comp else None
+    removed_members = 0
+    affected = 0
     target_id = None
-    if reassign_to and reassign_to != dept_id:
-        tgt = db.query(Department).filter_by(id=reassign_to, company_id=cid).first()
-        if not tgt:
-            raise AppError("Target reassignment department not found", 404, "TARGET_NOT_FOUND")
-        target_id = tgt.id
-    affected = db.query(CompanyMember).filter_by(company_id=cid, department_id=dept_id).update({"department_id": target_id}, synchronize_session=False)
+    if remove_members:
+        dept_members = db.query(CompanyMember).filter_by(company_id=cid, department_id=dept_id).all()
+        for cm in dept_members:
+            if owner_uid and cm.user_id == owner_uid:
+                cm.department_id = None
+            else:
+                db.delete(cm)
+                removed_members += 1
+        affected = removed_members
+    else:
+        if reassign_to and reassign_to != dept_id:
+            tgt = db.query(Department).filter_by(id=reassign_to, company_id=cid).first()
+            if not tgt:
+                raise AppError("Target reassignment department not found", 404, "TARGET_NOT_FOUND")
+            target_id = tgt.id
+        affected = db.query(CompanyMember).filter_by(company_id=cid, department_id=dept_id).update({"department_id": target_id}, synchronize_session=False)
     ps = db.query(PlatformSetting).filter_by(key=_dept_meta_key(cid, dept_id)).first()
     if ps:
         db.delete(ps)
     name = d.name
     db.delete(d)
-    log_audit(db, "department.deleted", "department", dept_id, auth=auth, company_id=cid, previous_value={"name": name}, new_value={"reassigned_members": affected, "reassign_to": target_id})
+    log_audit(db, "department.deleted", "department", dept_id, auth=auth, company_id=cid, previous_value={"name": name}, new_value={"reassigned_members": affected, "removed_members": removed_members, "reassign_to": target_id})
     db.commit()
-    return ok({"id": dept_id, "reassigned_members": affected}, f"Department '{name}' removed")
+    msg = (
+        f"Department '{name}' removed along with {removed_members} member(s) from Org Flow"
+        if remove_members
+        else f"Department '{name}' removed"
+    )
+    return ok({"id": dept_id, "reassigned_members": affected, "removed_members": removed_members}, msg)
 
 
 @router.post("/departments/{dept_id}/assign-members")
@@ -1218,6 +1238,25 @@ def update_team_member(member_id: str, payload: MemberUpdateIn, auth: AuthContex
     log_audit(db, "team.member_updated", "company_member", m.id, auth=auth, company_id=cid, previous_value=prev, new_value={"title": m.title, "role_code": m.role_code, "is_active": m.is_active, "department_id": m.department_id})
     db.commit()
     return ok({"id": m.id, "title": m.title, "role_code": m.role_code, "is_active": m.is_active, "department_id": m.department_id}, "Team member updated")
+
+
+@router.delete("/team/{member_id}")
+def delete_team_member(member_id: str, auth: AuthContext = Depends(require_permission("company:team_manage")), db: Session = Depends(get_db)):
+    """Remove a non-owner member/role from the company Org Flow & team."""
+    cid = _require_company_id(auth)
+    m = db.query(CompanyMember).filter_by(id=member_id, company_id=cid).first()
+    if not m:
+        raise AppError("Member not found", 404, "NOT_FOUND")
+    comp = db.query(Company).filter_by(id=cid).first()
+    if (comp and comp.owner_user_id == m.user_id) or m.role_code == "employer_owner":
+        raise AppError("The company Owner cannot be removed from Org Flow.", 400, "OWNER_PROTECTED")
+    # Detach as department head if assigned
+    db.query(Department).filter_by(company_id=cid, head_user_id=m.user_id).update({"head_user_id": None}, synchronize_session=False)
+    prev = {"user_id": m.user_id, "title": m.title, "role_code": m.role_code, "department_id": m.department_id}
+    db.delete(m)
+    log_audit(db, "team.member_deleted", "company_member", member_id, auth=auth, company_id=cid, previous_value=prev)
+    db.commit()
+    return ok({"id": member_id}, "Role / member removed from Org Flow")
 
 
 @router.post("/jobs/{job_id}/transfer-owner")
@@ -2026,3 +2065,8 @@ router.include_router(_hrms_router)
 router.include_router(_hierarchy_router)
 router.include_router(_lifecycle_router)
 router.include_router(_broadcast_router)
+
+from app.employers.org_blueprint import blueprint_router as _blueprint_router  # noqa: E402
+from app.employers.support import employer_support_router as _employer_support_router  # noqa: E402
+router.include_router(_blueprint_router)
+router.include_router(_employer_support_router)

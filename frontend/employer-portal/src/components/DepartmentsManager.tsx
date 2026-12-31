@@ -114,6 +114,8 @@ export const DepartmentsManager: React.FC<{
   const invalidateAll = () => {
     qc.invalidateQueries({ queryKey: ['emp-departments'] });
     qc.invalidateQueries({ queryKey: ['emp-team'] });
+    qc.invalidateQueries({ queryKey: ['emp-team-sec'] });
+    qc.invalidateQueries({ queryKey: ['emp-org-structure'] });
     qc.invalidateQueries({ queryKey: ['emp-comp'] });
     qc.invalidateQueries({ queryKey: ['emp-dash'] });
   };
@@ -144,7 +146,12 @@ export const DepartmentsManager: React.FC<{
 
   const delMut = useMutation({
     mutationFn: () => {
-      const qs = reassignTarget ? `?reassign_to=${encodeURIComponent(reassignTarget)}` : '';
+      const qs =
+        reassignTarget === '__REMOVE__'
+          ? '?remove_members=true'
+          : reassignTarget
+            ? `?reassign_to=${encodeURIComponent(reassignTarget)}`
+            : '';
       return api.del(`/employers/departments/${deleteDept.id}${qs}`);
     },
     onSuccess: (r) => {
@@ -671,11 +678,12 @@ export const DepartmentsManager: React.FC<{
               Removing <strong>{deleteDept.name}</strong> affects <strong>{deleteDept.members_count}</strong> team member(s). Choose whether to leave them unassigned or move them to another department:
             </p>
             <Select
-              label="Reassign Members To"
+              label="What to do with members in Org Flow"
               value={reassignTarget}
               onChange={(e) => setReassignTarget(e.target.value)}
               options={[
-                { value: '', label: 'Leave members unassigned' },
+                { value: '__REMOVE__', label: 'Remove department members from Org Flow & Team' },
+                { value: '', label: 'Leave members unassigned in Org Flow' },
                 ...departments.filter((x) => x.id !== deleteDept.id).map((x) => ({ value: x.id, label: `Move to ${x.name}` })),
               ]}
             />

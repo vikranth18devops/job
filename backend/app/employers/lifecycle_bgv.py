@@ -1283,6 +1283,53 @@ def update_recruitment_stage(
         "/onboarding" if payload.status in ("Offer Released", "Offer Accepted", "Offer Confirmed") else "/applications",
     )
     _add_audit(state, "stage.updated", auth.user.full_name, req["recruitment_request_id"], f"{prev} → {payload.status}")
+
+    # Reverse-sync Screening & Interview stage back to ATS Application (All Applications & Pipeline Board)
+    try:
+        from app.models import Application, CandidateProfile, Job
+        reverse_stage_map = {
+            "Recruitment Initiated": ("screening", "under_review"),
+            "Screening In Progress": ("screening", "under_review"),
+            "Screening Completed": ("screen_done", "under_review"),
+            "Shortlisted": ("screen_done", "shortlisted"),
+            "Interview Scheduled": ("iv_scheduled", "interview_scheduled"),
+            "Interview In Progress": ("iv_scheduled", "interview_scheduled"),
+            "Technical Interview": ("iv_scheduled", "interview_scheduled"),
+            "Interview Completed": ("iv_done", "interview_completed"),
+            "HR Evaluation": ("evaluation", "under_review"),
+            "HR Round": ("evaluation", "interview_scheduled"),
+            "HR Interview": ("evaluation", "interview_scheduled"),
+            "Selected": ("selected", "shortlisted"),
+            "Offer Released": ("selected", "offered"),
+            "Offer Accepted": ("selected", "offered"),
+            "Offer Confirmed": ("selected", "hired"),
+            "Joining Confirmed": ("selected", "hired"),
+            "On Hold": ("on_hold", "under_review"),
+            "Rejected": ("rejected", "rejected"),
+        }
+        mapped_code, mapped_cand_status = reverse_stage_map.get(payload.status, (None, None))
+        if mapped_code:
+            app_row = None
+            if req.get("application_id"):
+                app_row = db.query(Application).filter_by(id=req["application_id"], company_id=cid).first()
+            if not app_row and req.get("candidate_email"):
+                cand_u = db.query(User).filter(User.email.ilike((req["candidate_email"] or "").strip())).first()
+                cp = db.query(CandidateProfile).filter_by(user_id=cand_u.id).first() if cand_u else None
+                if cp:
+                    q_app = db.query(Application).filter_by(company_id=cid, candidate_id=cp.id)
+                    if req.get("job_title"):
+                        job_obj = db.query(Job).filter(Job.company_id == cid, Job.title.ilike((req["job_title"] or "").strip())).first()
+                        if job_obj:
+                            q_app = q_app.filter_by(job_id=job_obj.id)
+                    app_row = q_app.order_by(Application.created_at.desc()).first()
+            if app_row:
+                app_row.current_stage_code = mapped_code
+                if mapped_cand_status:
+                    app_row.status = mapped_cand_status
+                req["application_id"] = app_row.id
+    except Exception:
+        pass
+
     _save_state(db, company, state)
     db.commit()
     return ok(req, f"Status updated to {payload.status}.")
@@ -2819,10 +2866,13 @@ def schedule_l1_zoom_interview(
 
     now = _now_iso()
     round_lbl = (payload.round_label or "L1").upper()[:12]
+    iv_title = (payload.title or "").strip() or req.get("job_title") or "Job Interview"
+    if req.get("job_title") and "kubernetes" in iv_title.lower() and "kubernetes" not in (req.get("job_title") or "").lower():
+        iv_title = req["job_title"]
     iv_entry = {
         "id": f"ziv_{uuid.uuid4().hex[:8]}",
         "round": round_lbl,
-        "title": payload.title,
+        "title": iv_title,
         "provider": "Zoom (Employer Integrated)",
         "host_email": zoom_cfg.get("host_email"),
         "meeting_id": meeting_num,
@@ -2869,7 +2919,7 @@ def schedule_l1_zoom_interview(
             application_id=req["application_id"],
             job_id=req["job_id"],
             candidate_id=cand_prof_id,
-            title=payload.title,
+            title=iv_title,
             round_type="technical_l1",
             scheduled_at=sched_dt,
             duration_minutes=payload.duration_minutes,

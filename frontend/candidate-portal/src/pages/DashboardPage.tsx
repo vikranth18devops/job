@@ -55,6 +55,19 @@ export const DashboardPage: React.FC = () => {
   const completionPct: number = d?.completion_percentage ?? 0;
   const resumeScore: number = d?.resume_score ?? 0;
   const upcomingInterviews: any[] = d?.upcoming_interviews || [];
+
+  // Strict desired-skillset matching for Top Matched Roles
+  const userSkills: string[] = (Array.isArray(profile?.skills) ? profile.skills : [])
+    .map((s: any) => (typeof s === 'string' ? s : (s?.name || s?.skill_name || '')).trim().toLowerCase())
+    .filter(Boolean);
+
+  const matchedRecs = userSkills.length === 0
+    ? []
+    : recs.filter((job: any) => {
+        const compatMatched = job?.compatibility?.matched_skills;
+        return Array.isArray(compatMatched) && compatMatched.length > 0;
+      });
+  const matchedJobIds = matchedRecs.map((j: any) => j.id);
   const totalApps = d?.total_applications ?? 0;
   const funnelMax = Math.max(1, totalApps);
 
@@ -147,7 +160,7 @@ export const DashboardPage: React.FC = () => {
 
                 {/* Compact Dual Strength Indicator */}
                 <div className="w-full mt-4 p-3 rounded-2xl bg-slate-50 border flex items-center justify-between gap-3" style={{ borderColor: 'var(--hs-border)' }}>
-                  <RadialGauge value={completionPct} size={58} stroke={6} color="#2563EB" label="%" />
+                  <RadialGauge value={completionPct} size={58} stroke={6} color="#2563EB" label="" />
                   <div className="text-left flex-1 min-w-0 space-y-1">
                     <div className="text-[11px] font-extrabold text-slate-900">Profile Strength</div>
                     <div className="text-[10.5px] font-mono-num text-slate-600">Resume: <strong>{resumeScore}/100</strong></div>
@@ -424,17 +437,33 @@ export const DashboardPage: React.FC = () => {
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-2">
                 <Sparkles className="w-4 h-4 text-indigo-600" />
-                <h2 className="text-base font-extrabold" style={{ color: '#0F172A' }}>Top Matched Roles ({recs.length})</h2>
+                <h2 className="text-base font-extrabold" style={{ color: '#0F172A' }}>Top Matched Roles ({matchedRecs.length})</h2>
               </div>
-              <Link to="/recommended" className="text-xs font-bold text-indigo-700 hover:underline inline-flex items-center gap-1">
-                View all matches <ArrowRight className="w-3.5 h-3.5" />
-              </Link>
+              {matchedRecs.length > 0 && (
+                <Link to="/recommended" className="text-xs font-bold text-indigo-700 hover:underline inline-flex items-center gap-1">
+                  View all matches <ArrowRight className="w-3.5 h-3.5" />
+                </Link>
+              )}
             </div>
             {recQ.isLoading ? (
               <div className="hs-mobile-snap-row no-scrollbar"><SkeletonCard /><SkeletonCard /><SkeletonCard /></div>
+            ) : matchedRecs.length === 0 ? (
+              <div className="rounded-2xl border border-dashed bg-slate-50/80 p-6 sm:p-8 text-center space-y-2.5" style={{ borderColor: 'var(--hs-border)' }}>
+                <div className="text-sm font-extrabold text-slate-900">No results found for your desired skillset</div>
+                <p className="text-xs text-slate-500 max-w-md mx-auto">
+                  {userSkills.length > 0
+                    ? `We currently don't have open roles matching: ${userSkills.slice(0, 6).join(', ')}. Check Open Opportunities below for other tech stacks.`
+                    : 'Add your desired skills in your profile to see matching roles here.'}
+                </p>
+                <div className="flex items-center justify-center gap-2 pt-1">
+                  <Link to="/profile" className="px-4 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold transition">
+                    Update Desired Skills
+                  </Link>
+                </div>
+              </div>
             ) : (
               <div className="hs-mobile-snap-row no-scrollbar">
-                {recs.slice(0, 3).map((job: any) => (
+                {matchedRecs.slice(0, 3).map((job: any) => (
                   <button
                     key={job.id}
                     type="button"
@@ -481,7 +510,9 @@ export const DashboardPage: React.FC = () => {
       </section>
 
       {/* ── Marketplace Explorer Sections directly below Application Progress grid (only when Profile is 100%) ── */}
-      {(dashQ.isLoading || completionPct >= 100) && <MarketplaceExplorerSections />}
+      {(dashQ.isLoading || completionPct >= 100) && (
+        <MarketplaceExplorerSections excludeJobIds={matchedJobIds} />
+      )}
     </div>
   );
 };

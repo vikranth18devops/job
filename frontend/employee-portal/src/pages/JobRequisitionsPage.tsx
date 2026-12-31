@@ -59,6 +59,17 @@ export const JobRequisitionsPage: React.FC = () => {
     queryKey: ['hrms-job-reqs'],
     queryFn: () => api.get('/employers/hrms/job-requisitions'),
   });
+  const bpQ = useQuery({
+    queryKey: ['emp-org-blueprint'],
+    queryFn: () => api.get('/employers/org-blueprint'),
+  });
+  const bpDepts: any[] = (bpQ.data?.data?.departments || []).filter((d: any) => d.enabled);
+  const selectedBpDept = bpDepts.find(
+    (d: any) => d.name.toLowerCase() === (form.department || '').trim().toLowerCase()
+  );
+  const bpRoles: any[] = selectedBpDept
+    ? (selectedBpDept.roles || []).filter((r: any) => r.enabled)
+    : bpDepts.flatMap((d: any) => (d.roles || []).filter((r: any) => r.enabled));
 
   const data = q.data?.data;
   const items: any[] = data?.items || [];
@@ -514,9 +525,36 @@ export const JobRequisitionsPage: React.FC = () => {
       {/* Raise Job Request Modal */}
       <Modal open={open} title="Raise New Job Requisition Request" onClose={() => setOpen(false)}>
         <div className="space-y-3 text-xs">
-          <Input label="Job Title *" value={form.title} onChange={(e) => setForm({ ...form, title: e.target.value })} placeholder="e.g. Lead QA Automation Engineer" />
+          <div className="space-y-1">
+            <label className="text-xs font-semibold block" style={{ color: 'var(--hs-ink)' }}>Job Title / Role (from Org Flow) *</label>
+            <input
+              list="hrms-org-blueprint-roles"
+              value={form.title}
+              onChange={(e) => setForm({ ...form, title: e.target.value })}
+              placeholder="Select or type role (e.g. QA Automation Engineer)"
+              className="w-full px-3 py-2 text-xs rounded-xl border outline-none bg-white"
+              style={{ borderColor: 'var(--hs-border)', color: 'var(--hs-ink)' }}
+            />
+            <datalist id="hrms-org-blueprint-roles">
+              {bpRoles.map((r: any) => (
+                <option key={r.id} value={r.name} />
+              ))}
+            </datalist>
+          </div>
           <div className="grid grid-cols-2 gap-3">
-            <Input label="Department" value={form.department} onChange={(e) => setForm({ ...form, department: e.target.value })} />
+            {bpDepts.length > 0 ? (
+              <Select
+                label="Department (from Org Flow)"
+                value={form.department}
+                onChange={(e) => setForm({ ...form, department: e.target.value })}
+                options={[
+                  { value: '', label: 'Select department...' },
+                  ...bpDepts.map((d: any) => ({ value: d.name, label: `${d.code} · ${d.name}` })),
+                ]}
+              />
+            ) : (
+              <Input label="Department" value={form.department} onChange={(e) => setForm({ ...form, department: e.target.value })} />
+            )}
             <Input label="Openings" type="number" min={1} max={50} value={form.openings} onChange={(e) => setForm({ ...form, openings: Number(e.target.value) })} />
             <Input label="City / Location" value={form.city} onChange={(e) => setForm({ ...form, city: e.target.value })} />
             <Select

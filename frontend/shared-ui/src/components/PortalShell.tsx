@@ -1,7 +1,8 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { NavLink, useNavigate } from 'react-router-dom';
 import { useLocation } from 'react-router-dom';
-import { Bell, ChevronDown, ChevronLeft, ChevronRight, Command, Grip, LogOut, Menu, Moon, Palette, PanelLeftClose, PanelLeftOpen, Search, Sun, X } from 'lucide-react';
+import { useQueryClient } from '@tanstack/react-query';
+import { Bell, ChevronDown, ChevronLeft, ChevronRight, Command, Grip, LogOut, Menu, Moon, Palette, PanelLeftClose, PanelLeftOpen, RefreshCw, Search, Sun, X } from 'lucide-react';
 import { HireSphereLogo, cn } from './primitives';
 import { api, API_BASE } from '../lib/api';
 import { useAuth, useTheme, useToast } from '../lib/context';
@@ -59,6 +60,22 @@ export const PortalShell: React.FC<{
   const { user, logout } = useAuth();
   const { theme, toggleTheme, layout, skin, styleMode, skinMeta, syncFromGlobal } = useTheme();
   const { toast } = useToast();
+  const qc = useQueryClient();
+  const [refreshing, setRefreshing] = useState(false);
+  const handleGlobalRefresh = async () => {
+    if (refreshing) return;
+    setRefreshing(true);
+    try {
+      await qc.invalidateQueries();
+      await qc.refetchQueries({ type: 'active' });
+      window.dispatchEvent(new CustomEvent('hs-global-refresh'));
+      toast('Page data refreshed', 'success');
+    } catch {
+      toast('Could not refresh data', 'error');
+    } finally {
+      window.setTimeout(() => setRefreshing(false), 450);
+    }
+  };
   const [menuOpen, setMenuOpen] = useState(false);
   const [studioOpen, setStudioOpen] = useState(false);
   const [cmdOpen, setCmdOpen] = useState(false);
@@ -337,6 +354,17 @@ export const PortalShell: React.FC<{
           </button>
         </>
       )}
+      <button
+        type="button"
+        onClick={handleGlobalRefresh}
+        disabled={refreshing}
+        className="w-9 h-9 rounded-full flex items-center justify-center border hover:opacity-80 transition disabled:opacity-60"
+        style={{ backgroundColor: 'var(--hs-surface-solid)', borderColor: 'var(--hs-border)' }}
+        title="Refresh page data"
+        aria-label="Refresh page data"
+      >
+        <RefreshCw className={cn('w-4 h-4', refreshing && 'animate-spin')} />
+      </button>
       <button
         onClick={() => navigate(notificationPath)}
         className="relative w-9 h-9 rounded-full flex items-center justify-center border hover:opacity-80 transition"

@@ -473,6 +473,16 @@ def admin_dashboard(auth: AuthContext = Depends(require_permission("analytics:pl
     })
 
 
+@router.get("/analytics/employers")
+def admin_employer_analytics(
+    range: str = "all",
+    auth: AuthContext = Depends(require_permission("analytics:platform")),
+    db: Session = Depends(get_db),
+):
+    from app.admin.employer_analytics import build_employer_analytics
+    return ok(build_employer_analytics(db, range_key=range))
+
+
 @router.get("/candidates")
 def admin_candidates(
     q: Optional[str] = None,
@@ -526,6 +536,63 @@ def admin_suspend_user(user_id: str, payload: SuspendIn, auth: AuthContext = Dep
     log_audit(db, "admin.user.suspended" if payload.suspended else "admin.user.reactivated", "user", u.id, auth=auth, new_value={"reason": payload.reason})
     db.commit()
     return ok({"user_id": u.id, "is_suspended": u.is_suspended}, "User status updated")
+
+
+@router.get("/candidates/{user_id}")
+def admin_candidate_detail(
+    user_id: str,
+    auth: AuthContext = Depends(require_permission("admin:candidates")),
+    db: Session = Depends(get_db),
+):
+    from app.models import Application, Resume
+
+    u = db.query(User).filter_by(id=user_id, is_deleted=False).first()
+    if not u:
+        raise AppError("Candidate not found", 404, "NOT_FOUND")
+    cp = db.query(CandidateProfile).filter_by(user_id=user_id, is_deleted=False).first()
+    apps_count = db.query(Application).filter_by(candidate_id=user_id).count()
+    resumes_count = db.query(Resume).filter_by(user_id=user_id).count() if hasattr(Resume, "user_id") else 0
+    return ok({
+        "user_id": u.id,
+        "profile_id": cp.id if cp else None,
+        "full_name": u.full_name,
+        "email": u.email,
+        "mobile": u.mobile,
+        "is_active": u.is_active,
+        "is_suspended": u.is_suspended,
+        "suspension_reason": u.suspension_reason,
+        "created_at": u.created_at.isoformat() if u.created_at else None,
+        "city": cp.city if cp else None,
+        "headline": cp.headline if cp else None,
+        "total_experience_years": cp.total_experience_years if cp else 0,
+        "completion_percentage": cp.completion_percentage if cp else 0,
+        "visibility": cp.visibility if cp else "public",
+        "is_verified": cp.is_verified if cp else False,
+        "skills": list(cp.skills or []) if cp and hasattr(cp, "skills") and cp.skills else [],
+        "applications_count": apps_count,
+        "resumes_count": resumes_count,
+    })
+
+
+@router.delete("/candidates/{user_id}")
+def admin_delete_candidate(
+    user_id: str,
+    auth: AuthContext = Depends(require_permission("admin:candidates")),
+    db: Session = Depends(get_db),
+):
+    u = db.query(User).filter_by(id=user_id, is_deleted=False).first()
+    if not u:
+        raise AppError("Candidate not found", 404, "NOT_FOUND")
+    cp = db.query(CandidateProfile).filter_by(user_id=user_id, is_deleted=False).first()
+    now_str = datetime.now(timezone.utc).strftime("%Y%m%d%H%M%S")
+    u.is_deleted = True
+    u.is_active = False
+    u.email = f"deleted.{now_str}.{u.email}"
+    if cp:
+        cp.is_deleted = True
+    log_audit(db, "admin.candidate.deleted", "user", u.id, auth=auth, new_value={"full_name": u.full_name})
+    db.commit()
+    return ok({"user_id": user_id}, f"Candidate {u.full_name} deleted.")
 
 
 @router.get("/employers")
@@ -2463,36 +2530,9 @@ def admin_issue_refund(payload: RefundIn, auth: AuthContext = Depends(require_pe
 
 
 # Support, Moderation, CMS, Taxonomy, RBAC, Audit, Integrations
-@router.get("/support")
-def admin_support(auth: AuthContext = Depends(require_permission("support:manage")), db: Session = Depends(get_db)):
-    tickets = db.query(SupportTicket).order_by(SupportTicket.created_at.desc()).all()
-    cases = db.query(ModerationCase).order_by(ModerationCase.created_at.desc()).all()
-    return ok({
-        "tickets": [{"id": t.id, "ticket_number": t.ticket_number, "category": t.category, "priority": t.priority, "status": t.status, "subject": t.subject, "description": t.description, "resolution_notes": t.resolution_notes} for t in tickets],
-        "moderation_cases": [{"id": m.id, "resource_type": m.resource_type, "resource_id": m.resource_id, "reason": m.reason, "severity": m.severity, "status": m.status} for m in cases],
-    })
-
-
-@router.patch("/support/tickets/{ticket_id}")
-def admin_update_ticket(ticket_id: str, payload: TicketUpdateIn, auth: AuthContext = Depends(require_permission("support:manage")), db: Session = Depends(get_db)):
-    t = db.query(SupportTicket).filter_by(id=ticket_id).first()
-    if not t:
-        raise AppError("Ticket not found", 404, "NOT_FOUND")
-    t.status = payload.status
-    t.resolution_notes = payload.resolution_notes
-    db.commit()
-    return ok({"id": t.id, "status": t.status}, "Ticket updated")
-
-
-@router.patch("/moderation/{case_id}")
-def admin_resolve_case(case_id: str, status: str = "action_taken", auth: AuthContext = Depends(require_permission("moderation:manage")), db: Session = Depends(get_db)):
-    m = db.query(ModerationCase).filter_by(id=case_id).first()
-    if not m:
-        raise AppError("Case not found", 404, "NOT_FOUND")
-    m.status = status
-    m.resolved_by_id = auth.user.id
-    db.commit()
-    return ok({"id": m.id, "status": m.status}, "Moderation case updated")
+# (Support & Moderation endpoints are mounted from app.employers.support.admin_support_router below)
+from app.employers.support import admin_support_router as _admin_support_router  # noqa: E402
+router.include_router(_admin_support_router)
 
 
 class CMSBannerIn(BaseModel):

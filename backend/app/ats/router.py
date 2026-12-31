@@ -277,6 +277,76 @@ def move_stage(application_id: str, payload: MoveStageIn, auth: AuthContext = De
     if cand:
         notify_user(db, cand.user_id, "status_update", f"Application Update: {job.title if job else ''}", f"Your application moved to {a.status.replace('_', ' ').title()}.", "/applications")
 
+    # Keep Screening & Interview (lifecycle_bgv) and Referrals in sync with ATS pipeline stage
+    try:
+        from sqlalchemy.orm.attributes import flag_modified
+        from app.models import Company, PlatformSetting, User
+        from app.employers.lifecycle_bgv import _sync_lifecycle_to_referrals
+
+        cand_user = db.query(User).filter_by(id=cand.user_id).first() if (cand and cand.user_id) else None
+        cand_email = (cand_user.email if cand_user else "").strip().lower()
+        job_title = (job.title if job else "").strip().lower()
+        stage_label_map = {
+            "applied": "New Applicant",
+            "new": "New Applicant",
+            "new_applications": "New Applicant",
+            "screening": "Screening In Progress",
+            "resume_screening": "Screening In Progress",
+            "screen_done": "Screening Completed",
+            "screened": "Screening Completed",
+            "shortlisted": "Shortlisted",
+            "assessment": "Assessment In Progress",
+            "iv_scheduled": "Interview Scheduled",
+            "interview": "Interview Scheduled",
+            "interview_scheduled": "Interview Scheduled",
+            "iv_done": "Interview Completed",
+            "technical_interview": "Technical Interview",
+            "interviewing": "Interview In Progress",
+            "evaluation": "HR Evaluation",
+            "hr_round": "HR Round",
+            "hr_interview": "HR Interview",
+            "selected": "Selected",
+            "on_hold": "On Hold",
+            "offered": "Offer Released",
+            "offer": "Offer Released",
+            "offer_released": "Offer Released",
+            "hired": "Joining Confirmed",
+            "rejected": "Rejected",
+            "withdrawn": "Rejected",
+        }
+        mapped_status = stage_label_map.get(
+            (payload.to_stage or "").strip().lower(),
+            (stage.name if stage and getattr(stage, "name", None) else payload.to_stage.replace("_", " ").title()),
+        )
+        lc_key = f"lifecycle_bgv:{a.company_id}"
+        ps_lc = db.query(PlatformSetting).filter_by(key=lc_key).first()
+        if ps_lc and isinstance(ps_lc.value_json, dict):
+            state = dict(ps_lc.value_json)
+            reqs = [dict(x) for x in (state.get("requests") or [])]
+            lc_changed = False
+            for r in reqs:
+                same_app = r.get("application_id") == a.id
+                same_person_job = (
+                    cand_email
+                    and (r.get("candidate_email") or "").strip().lower() == cand_email
+                    and (not job_title or (r.get("job_title") or "").strip().lower() == job_title)
+                )
+                if same_app or same_person_job:
+                    r["status"] = mapped_status
+                    r["ats_stage_code"] = payload.to_stage
+                    r["ats_status"] = a.status
+                    r["application_id"] = a.id
+                    lc_changed = True
+            if lc_changed:
+                state["requests"] = reqs
+                ps_lc.value_json = state
+                flag_modified(ps_lc, "value_json")
+                comp_obj = db.query(Company).filter_by(id=a.company_id).first()
+                if comp_obj:
+                    _sync_lifecycle_to_referrals(db, comp_obj, state)
+    except Exception:
+        pass
+
     log_audit(db, "ats.stage_moved", "application", a.id, auth=auth, company_id=a.company_id, previous_value={"stage": prev_stage}, new_value={"stage": payload.to_stage})
     db.commit()
     return ok({"id": a.id, "stage": a.current_stage_code, "status": a.status}, "Candidate moved")

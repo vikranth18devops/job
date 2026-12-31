@@ -978,6 +978,18 @@ export const CreateJobPage: React.FC = () => {
   const [aiNote, setAiNote] = useState<string>('');
   const [safety, setSafety] = useState<any>(null);
 
+  const bpQ = useQuery({
+    queryKey: ['emp-org-blueprint'],
+    queryFn: () => api.get('/employers/org-blueprint'),
+  });
+  const bpDepts: any[] = (bpQ.data?.data?.departments || []).filter((d: any) => d.enabled);
+  const selectedBpDept = bpDepts.find(
+    (d: any) => d.name.toLowerCase() === (form.department_name || '').trim().toLowerCase()
+  );
+  const bpRoles: any[] = selectedBpDept
+    ? (selectedBpDept.roles || []).filter((r: any) => r.enabled)
+    : bpDepts.flatMap((d: any) => (d.roles || []).filter((r: any) => r.enabled));
+
   const genJD = async () => {
     if (!form.title.trim()) return toast('Enter a job title first', 'info');
     const r = await api.post('/ai/generate-jd', {
@@ -1094,8 +1106,39 @@ export const CreateJobPage: React.FC = () => {
           </div>
           <div className="grid sm:grid-cols-2 gap-4">
             <Input label="Reference Job ID (Auto-generated)" value={nextRef?.next_reference_id || 'Generating…'} readOnly />
-            <Input label="Job Title *" placeholder="Senior FastAPI Engineer" value={form.title} onChange={(e) => setForm({ ...form, title: e.target.value })} required />
-            <Input label="Department" value={form.department_name} onChange={(e) => setForm({ ...form, department_name: e.target.value })} />
+            {bpDepts.length > 0 ? (
+              <Select
+                label="Department (from Org Flow)"
+                value={form.department_name}
+                onChange={(e) => {
+                  const nextDept = e.target.value;
+                  setForm({ ...form, department_name: nextDept });
+                }}
+                options={[
+                  { value: '', label: 'Select department...' },
+                  ...bpDepts.map((d: any) => ({ value: d.name, label: `${d.code} · ${d.name}` })),
+                ]}
+              />
+            ) : (
+              <Input label="Department" value={form.department_name} onChange={(e) => setForm({ ...form, department_name: e.target.value })} />
+            )}
+            <div className="space-y-1">
+              <label className="text-xs font-semibold block" style={{ color: 'var(--hs-ink)' }}>Job Title / Role (from Org Flow) *</label>
+              <input
+                list="org-blueprint-roles-list"
+                placeholder="Select or type role (e.g. Senior Software Engineer)"
+                value={form.title}
+                onChange={(e) => setForm({ ...form, title: e.target.value })}
+                required
+                className="w-full px-3 py-2 text-xs rounded-xl border outline-none bg-white"
+                style={{ borderColor: 'var(--hs-border)', color: 'var(--hs-ink)' }}
+              />
+              <datalist id="org-blueprint-roles-list">
+                {bpRoles.map((r: any) => (
+                  <option key={r.id} value={r.name} />
+                ))}
+              </datalist>
+            </div>
             <Input label="City" value={form.city} onChange={(e) => setForm({ ...form, city: e.target.value })} />
             <Select label="Work Mode" value={form.work_mode} onChange={(e) => setForm({ ...form, work_mode: e.target.value })} options={[
               { value: 'hybrid', label: 'Hybrid' }, { value: 'remote', label: 'Remote' }, { value: 'office', label: 'On-Site' },
@@ -1387,6 +1430,7 @@ export const PipelineKanbanPage: React.FC = () => {
   const [mailApp, setMailApp] = useState<any>(null);
   const [viewCandId, setViewCandId] = useState<string | null>(null);
   const compQ = useQuery({ queryKey: ['emp-comp'], queryFn: () => api.get('/employers/company') });
+  const nav = useNavigate();
   const companyName = compQ.data?.data?.name || 'HireSphere Partner';
 
   const q = useQuery({ queryKey: ['ats-pipeline'], queryFn: () => api.get('/ats/pipeline'), refetchInterval: 15_000, refetchOnWindowFocus: true });
@@ -1913,6 +1957,7 @@ export const EmployerApplicationsPage: React.FC = () => {
   const { toast } = useToast();
   const q = useQuery({ queryKey: ['emp-apps'], queryFn: () => api.get('/applications/employer') });
   const compQ = useQuery({ queryKey: ['emp-comp'], queryFn: () => api.get('/employers/company') });
+  const nav = useNavigate();
   const companyName = compQ.data?.data?.name || 'HireSphere Partner';
   const [search, setSearch] = useState('');
   const [stageFilter, setStageFilter] = useState('all');
@@ -1923,8 +1968,56 @@ export const EmployerApplicationsPage: React.FC = () => {
 
   const moveMut = useMutation({
     mutationFn: ({ id, to_stage }: { id: string; to_stage: string }) => api.post(`/ats/applications/${id}/move`, { to_stage }),
-    onSuccess: (_, vars) => { toast(`Moved to ${formatLabel(vars.to_stage)}`, 'success'); qc.invalidateQueries({ queryKey: ['emp-apps'] }); },
+    onSuccess: (_, vars) => {
+      toast(`Moved to ${formatLabel(vars.to_stage)}`, 'success');
+      qc.invalidateQueries({ queryKey: ['emp-apps'] });
+      qc.invalidateQueries({ queryKey: ['ats-pipeline'] });
+      qc.invalidateQueries({ queryKey: ['emp-lifecycle-bgv'] });
+      qc.invalidateQueries({ queryKey: ['emp-referrals'] });
+      qc.invalidateQueries({ queryKey: ['cand-lifecycle-me'] });
+      qc.invalidateQueries({ queryKey: ['my-apps'] });
+      qc.invalidateQueries({ queryKey: ['emp-dash'] });
+    },
     onError: (e: any) => toast(e.message, 'error'),
+  });
+  const startScreeningMut = useMutation({
+    mutationFn: async (app: any) => {
+      const stageMap: Record<string, string> = {
+        screening: 'Screening In Progress',
+        resume_screening: 'Screening In Progress',
+        screen_done: 'Screening Completed',
+        iv_scheduled: 'Interview Scheduled',
+        iv_done: 'Interview Completed',
+        evaluation: 'HR Evaluation',
+        selected: 'Selected',
+        on_hold: 'On Hold',
+        rejected: 'Rejected',
+      };
+      const desiredStage = stageMap[app.current_stage_code] || 'Screening In Progress';
+      const created = await api.post('/employers/lifecycle/requests', {
+        candidate_name: app.candidate_name || 'Candidate',
+        candidate_email: app.candidate_email || '',
+        job_title: app.job_title || 'Open Role',
+        remarks: `Started from All Applications (${formatLabel(app.current_stage_code || 'resume_screening')}).`,
+      });
+      const rec = created.data;
+      if (rec?.id && desiredStage && desiredStage !== 'Recruitment Initiated') {
+        await api.post(`/employers/lifecycle/requests/${rec.id}/stage`, {
+          status: desiredStage,
+          candidate_remarks: `Synced from All Applications (${desiredStage}).`,
+          internal_remarks: '',
+        });
+      }
+      return { reqId: rec?.recruitment_request_id, name: app.candidate_name, stage: desiredStage };
+    },
+    onSuccess: (res) => {
+      toast(`Opened ${res.name} in Screening & Interview (${res.reqId})!`, 'success');
+      qc.invalidateQueries({ queryKey: ['emp-lifecycle-bgv'] });
+      qc.invalidateQueries({ queryKey: ['cand-lifecycle-me'] });
+      qc.invalidateQueries({ queryKey: ['emp-apps'] });
+      nav(`/screening?req=${encodeURIComponent(res.reqId || '')}`);
+    },
+    onError: (e: any) => toast(e?.message || 'Could not start screening', 'error'),
   });
   const noteMut = useMutation({
     mutationFn: () => api.post(`/ats/applications/${noteApp.id}/notes`, { content: noteText }),
@@ -2061,14 +2154,13 @@ export const EmployerApplicationsPage: React.FC = () => {
                           style={{ backgroundColor: 'var(--hs-surface-alt)', borderColor: 'var(--hs-border)', color: 'var(--hs-ink)' }}
                         >
                           {[
-                            ['new_applications', 'New Applications'],
-                            ['resume_screening', 'Resume Screening'],
-                            ['shortlisted', 'Shortlisted'],
-                            ['assessment', 'Assessment'],
-                            ['technical_interview', 'Technical Interview'],
-                            ['hr_interview', 'HR Interview'],
-                            ['offer_released', 'Offer Released'],
-                            ['hired', 'Hired'],
+                            ['screening', 'Screening'],
+                            ['screen_done', 'Screen Done'],
+                            ['iv_scheduled', 'IV Scheduled'],
+                            ['iv_done', 'IV Done'],
+                            ['evaluation', 'Evaluation'],
+                            ['selected', 'Selected'],
+                            ['on_hold', 'On Hold'],
                             ['rejected', 'Rejected'],
                           ].map(([code, lbl]) => <option key={code} value={code}>{lbl}</option>)}
                         </select>
@@ -2085,11 +2177,30 @@ export const EmployerApplicationsPage: React.FC = () => {
                     </td>
                     <td className="px-4 py-3 whitespace-nowrap">
                       <div className="flex items-center justify-end gap-1.5">
-                        {a.current_stage_code !== 'shortlisted' && (
-                          <Button size="sm" variant="outline" onClick={() => moveMut.mutate({ id: a.id, to_stage: 'shortlisted' })}>
-                            <ArrowRight className="w-3 h-3" /> Shortlist
-                          </Button>
-                        )}
+                        {(() => {
+                          const stageBtnMap: Record<string, { label: string; variant: 'saffron' | 'jade' | 'outline' | 'danger' }> = {
+                            screening: { label: 'Start Screening →', variant: 'saffron' },
+                            resume_screening: { label: 'Start Screening →', variant: 'saffron' },
+                            screen_done: { label: 'Screen Done →', variant: 'saffron' },
+                            iv_scheduled: { label: 'Open IV Scheduled →', variant: 'saffron' },
+                            iv_done: { label: 'Open IV Done →', variant: 'saffron' },
+                            evaluation: { label: 'Open Evaluation →', variant: 'saffron' },
+                            selected: { label: 'Proceed to Offer →', variant: 'jade' },
+                            on_hold: { label: 'View On Hold →', variant: 'outline' },
+                            rejected: { label: 'View Rejected', variant: 'danger' },
+                          };
+                          const btnCfg = stageBtnMap[a.current_stage_code] || { label: `${formatLabel(a.current_stage_code || 'screening')} →`, variant: 'saffron' as const };
+                          return (
+                            <Button
+                              size="sm"
+                              variant={btnCfg.variant}
+                              loading={startScreeningMut.isPending}
+                              onClick={() => startScreeningMut.mutate(a)}
+                            >
+                              {btnCfg.label}
+                            </Button>
+                          );
+                        })()}
                         <Button size="sm" variant="ghost" onClick={() => setNoteApp(a)}>
                           <MessageSquare className="w-3.5 h-3.5" /> {a.notes_count}
                         </Button>

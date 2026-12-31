@@ -87,8 +87,17 @@ def list_interviews(auth: AuthContext = Depends(get_current_auth), db: Session =
     else:
         rows = db.query(Interview).filter_by(company_id=auth.company_id).order_by(Interview.scheduled_at.desc()).all()
 
+    now_utc = datetime.now(timezone.utc)
+    changed = False
     items = []
     for iv in rows:
+        if iv.status == "scheduled" and iv.scheduled_at:
+            sched_dt = iv.scheduled_at
+            if sched_dt.tzinfo is None:
+                sched_dt = sched_dt.replace(tzinfo=timezone.utc)
+            if now_utc >= sched_dt:
+                iv.status = "in_progress"
+                changed = True
         j = db.query(Job).filter_by(id=iv.job_id).first()
         c = db.query(Company).filter_by(id=iv.company_id).first()
         cp = db.query(CandidateProfile).filter_by(id=iv.candidate_id).first()
@@ -96,7 +105,7 @@ def list_interviews(auth: AuthContext = Depends(get_current_auth), db: Session =
         items.append({
             "id": iv.id,
             "application_id": iv.application_id,
-            "title": iv.title,
+            "title": (j.title if j else None) or iv.title,
             "round_type": iv.round_type,
             "job_title": j.title if j else "",
             "company_name": c.name if c else "",
@@ -117,6 +126,8 @@ def list_interviews(auth: AuthContext = Depends(get_current_auth), db: Session =
                 for f in iv.feedbacks
             ] if auth.user.user_type != "candidate" else [],
         })
+    if changed:
+        db.commit()
 
     # Merge L1 Zoom interviews scheduled from Evaluate → Screening (lifecycle_bgv:*)
     from app.models import PlatformSetting

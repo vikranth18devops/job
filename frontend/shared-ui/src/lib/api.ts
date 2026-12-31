@@ -8,6 +8,22 @@ const ACCESS_KEY = 'hs_access_token';
 const REFRESH_KEY = 'hs_refresh_token';
 const USER_KEY = 'hs_user';
 
+function getTenantStorageSuffix(): string {
+  if (typeof window === 'undefined') return '';
+  const match = window.location.pathname.match(/^\/c\/([^/]+)/i);
+  if (!match) return '';
+  return `::${match[1].toLowerCase()}`;
+}
+
+function getScopedKeys() {
+  const suffix = getTenantStorageSuffix();
+  return {
+    access: `${ACCESS_KEY}${suffix}`,
+    refresh: `${REFRESH_KEY}${suffix}`,
+    user: `${USER_KEY}${suffix}`,
+  };
+}
+
 export interface CompanyIdentity {
   id: string;
   name: string;
@@ -53,25 +69,30 @@ export interface AuthUser {
 }
 
 export function getAccessToken(): string | null {
-  return localStorage.getItem(ACCESS_KEY);
+  return localStorage.getItem(getScopedKeys().access);
 }
 export function getRefreshToken(): string | null {
-  return localStorage.getItem(REFRESH_KEY);
+  return localStorage.getItem(getScopedKeys().refresh);
 }
 export function getStoredUser(): AuthUser | null {
-  const raw = localStorage.getItem(USER_KEY);
+  const raw = localStorage.getItem(getScopedKeys().user);
   if (!raw) return null;
   try { return JSON.parse(raw); } catch { return null; }
 }
+export function setStoredUser(user: AuthUser) {
+  localStorage.setItem(getScopedKeys().user, JSON.stringify(user));
+}
 export function setSession(access: string, refresh: string, user: AuthUser) {
-  localStorage.setItem(ACCESS_KEY, access);
-  localStorage.setItem(REFRESH_KEY, refresh);
-  localStorage.setItem(USER_KEY, JSON.stringify(user));
+  const keys = getScopedKeys();
+  localStorage.setItem(keys.access, access);
+  localStorage.setItem(keys.refresh, refresh);
+  localStorage.setItem(keys.user, JSON.stringify(user));
 }
 export function clearSession() {
-  localStorage.removeItem(ACCESS_KEY);
-  localStorage.removeItem(REFRESH_KEY);
-  localStorage.removeItem(USER_KEY);
+  const keys = getScopedKeys();
+  localStorage.removeItem(keys.access);
+  localStorage.removeItem(keys.refresh);
+  localStorage.removeItem(keys.user);
 }
 
 export class ApiError extends Error {

@@ -398,9 +398,11 @@ def recommended_jobs(auth: AuthContext = Depends(get_current_auth), db: Session 
     saved_ids = {s.job_id for s in db.query(SavedJob).filter_by(candidate_id=cand.id).all()} if cand else set()
     jobs = filter_jobs(db.query(Job).filter(Job.is_deleted.is_(False), Job.status == "published"), db).all()
     items = [_serialize_job(db, j, saved_ids=saved_ids, cand=cand) for j in jobs]
-    items.sort(key=lambda x: x.get("compatibility", {}).get("score", 0), reverse=True)
+    # Strict desired-skillset matching: only return jobs that match at least 1 candidate skill
+    matched_items = [x for x in items if len(x.get("compatibility", {}).get("matched_skills") or []) > 0]
+    matched_items.sort(key=lambda x: x.get("compatibility", {}).get("score", 0), reverse=True)
     db.commit()
-    return ok(items[:10])
+    return ok(matched_items)
 
 
 @router.get("/salary-insights")

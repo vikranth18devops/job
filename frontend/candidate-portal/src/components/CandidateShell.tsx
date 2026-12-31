@@ -3,9 +3,9 @@ import { NavLink, useLocation, useNavigate } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   Bell, Bookmark, Briefcase, Calendar, ClipboardCheck, Compass, FileText,
-  Home, LogOut, Palette, Search, Settings, ShieldAlert, Sparkles, User, Send, X,
+  Home, LogOut, Palette, RefreshCw, Search, Settings, ShieldAlert, Sparkles, User, Send, X,
 } from 'lucide-react';
-import { api, API_BASE, AppFooter, HireSphereLogo, cn, useAuth, useTheme } from '@hiresphere/shared-ui';
+import { api, API_BASE, AppFooter, HireSphereLogo, cn, useAuth, useTheme, useToast } from '@hiresphere/shared-ui';
 import { CandidateThemeDrawer } from './CandidateThemeDrawer';
 
 function resolveAvatar(url?: string | null): string | null {
@@ -24,6 +24,7 @@ export const CandidateShell: React.FC<{ unreadCount?: number; children: React.Re
   children,
 }) => {
   const { user, logout } = useAuth();
+  const { toast } = useToast();
   const { skinMeta, applyPersonalTheme, clearPersonalTheme } = useTheme();
   const [nudgeDismissed, setNudgeDismissed] = useState(false);
   const [themeOpen, setThemeOpen] = useState(false);
@@ -32,6 +33,21 @@ export const CandidateShell: React.FC<{ unreadCount?: number; children: React.Re
   const nav = useNavigate();
   const location = useLocation();
   const qc = useQueryClient();
+  const [refreshing, setRefreshing] = useState(false);
+  const handleGlobalRefresh = async () => {
+    if (refreshing) return;
+    setRefreshing(true);
+    try {
+      await qc.invalidateQueries();
+      await qc.refetchQueries({ type: 'active' });
+      window.dispatchEvent(new CustomEvent('hs-global-refresh'));
+      toast('Page data refreshed', 'success');
+    } catch {
+      toast('Could not refresh data', 'error');
+    } finally {
+      window.setTimeout(() => setRefreshing(false), 450);
+    }
+  };
   const searchInputRef = React.useRef<HTMLInputElement | null>(null);
   const profQ = useQuery({ queryKey: ['cand-profile'], queryFn: () => api.get('/candidates/profile'), enabled: !!user });
   const lifecycleQ = useQuery({
@@ -226,6 +242,17 @@ export const CandidateShell: React.FC<{ unreadCount?: number; children: React.Re
               aria-label="Open theme preferences"
             >
               <Palette className="w-4 h-4" />
+            </button>
+            <button
+              type="button"
+              onClick={handleGlobalRefresh}
+              disabled={refreshing}
+              className="w-8 h-8 sm:w-9 sm:h-9 rounded-full border flex items-center justify-center hover:opacity-80 transition disabled:opacity-60"
+              style={{ backgroundColor: 'var(--hs-surface-solid)', borderColor: 'var(--hs-border)' }}
+              title="Refresh page data"
+              aria-label="Refresh page data"
+            >
+              <RefreshCw className={`w-4 h-4 ${refreshing ? 'animate-spin' : ''}`} />
             </button>
             <button
               onClick={() => nav('/notifications')}

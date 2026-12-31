@@ -2,7 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useNavigate } from 'react-router-dom';
 import {
-  AlertTriangle, CheckCircle2, Clock, FileCheck2, FileLock2, Mail, Play, Plus, RefreshCw,
+  AlertTriangle, CheckCircle2, Clock, Eye, FileCheck2, FileLock2, Mail, Play, Plus, RefreshCw,
   Save, ShieldAlert, ShieldCheck, Unlock, UserCheck, X,
 } from 'lucide-react';
 import { api, API_BASE, Badge, Button, Card, getAccessToken, OfferPackViewerModal, SkeletonCard, useAuth, useToast } from '@hiresphere/shared-ui';
@@ -87,6 +87,7 @@ export const LifecycleBgvPage: React.FC<{ mode?: 'onboarding' | 'bgv' | 'all'; i
     employment_terms: '',
   });
   const [showOfferModal, setShowOfferModal] = useState(false);
+  const [showOfferPreview, setShowOfferPreview] = useState(false);
   const [showLetterModal, setShowLetterModal] = useState(false);
   const [showNewReqModal, setShowNewReqModal] = useState(false);
   const [newReqForm, setNewReqForm] = useState({ candidate_name: '', candidate_email: '', job_title: '', remarks: '' });
@@ -189,8 +190,304 @@ export const LifecycleBgvPage: React.FC<{ mode?: 'onboarding' | 'bgv' | 'all'; i
   });
   const offerTemplates: any[] = tplQ.data?.data || [];
 
+  const getSelectedOfferTemplate = (templateId?: string) =>
+    offerTemplates.find((t) => String(t.id) === String(templateId ?? offerForm.template_id)) || offerTemplates[0] || null;
+
+  const openSelectedTemplatePdf = (reqObj: any, selTpl: any) => {
+    if (!reqObj) return;
+    const esc = (v: any) => String(v ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+    const fmtINR = (n: number) => `₹${Math.round(n || 0).toLocaleString('en-IN')}`;
+    const accent = selTpl?.accent_color || '#1E40AF';
+    const totalInr = Number(offerForm.compensation_annual || 0);
+    const fixedInr = offerForm.fixed_ctc_annual === '' ? Math.round(totalInr * 0.9) : Number(offerForm.fixed_ctc_annual);
+    const varInr = offerForm.variable_pay_annual === '' ? Math.max(0, totalInr - fixedInr) : Number(offerForm.variable_pay_annual);
+    const bonusInr = offerForm.joining_bonus_annual === '' ? 0 : Number(offerForm.joining_bonus_annual);
+    const compName = user?.company?.name || 'Hiring Organization';
+    const todayStr = new Date().toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' });
+    const refId = reqObj.recruitment_request_id;
+    const designation = offerForm.designation || reqObj.job_title || '';
+    const workLoc = offerForm.work_location || '';
+    const joiningDt = offerForm.joining_date || '';
+    const validityDt = offerForm.validity_date || '—';
+    const benefitsTxt = offerForm.benefits || 'As per Company Policy';
+    const empTerms = offerForm.employment_terms || 'Standard full-time employment subject to document verification and background verification clearance.';
+
+    const replacements: Record<string, string> = {
+      '{{today}}': todayStr,
+      '{{ref_id}}': refId,
+      '{{candidate_name}}': reqObj.candidate_name || '',
+      '{{company_name}}': compName,
+      '{{job_title}}': designation,
+      '{{work_location}}': workLoc,
+      '{{joining_date}}': joiningDt,
+      '{{validity_date}}': validityDt,
+      '{{ctc_annual}}': `${fmtINR(totalInr)} (${(totalInr / 100000).toFixed(2)} LPA)`,
+      '{{fixed_ctc}}': `${fmtINR(fixedInr)} (${(fixedInr / 100000).toFixed(2)} LPA)`,
+      '{{variable_pay}}': `${fmtINR(varInr)} (${(varInr / 100000).toFixed(2)} LPA)`,
+      '{{joining_bonus}}': bonusInr > 0 ? `${fmtINR(bonusInr)} (${(bonusInr / 100000).toFixed(2)} LPA)` : 'Not Applicable',
+      '{{probation_months}}': String(offerForm.probation_months ?? 6),
+      '{{notice_period_days}}': String(offerForm.notice_period_days ?? 60),
+      '{{benefits}}': benefitsTxt,
+      '{{employment_terms}}': empTerms,
+    };
+    const renderTxt = (txt?: string) => {
+      let out = String(txt ?? '');
+      for (const [k, v] of Object.entries(replacements)) {
+        out = out.split(k).join(v);
+      }
+      return out;
+    };
+
+    const rawPages: any[] = selTpl?.pages || [];
+    const pages: { page_number: number; section_code: string; title: string; content: string }[] = rawPages.map((p: any, i: number) => ({
+      page_number: p.page_number || i + 1,
+      section_code: p.section_code || `SEC_${i + 1}`,
+      title: renderTxt(p.title || `Page ${i + 1}`),
+      content: renderTxt(p.content || ''),
+    }));
+    const secCodes = new Set(pages.map((p) => p.section_code));
+    if (pages.length > 0 && !secCodes.has('ANNEXURE_C')) {
+      pages.push({
+        page_number: pages.length + 1,
+        section_code: 'ANNEXURE_C',
+        title: 'Annexure C — Benefits, Perks, Insurance & Allowances',
+        content: renderTxt(
+          'ANNEXURE C — TOTAL REWARDS, BENEFITS & PERKS SCHEDULE\n\n' +
+          'In addition to your annual cash compensation of {{ctc_annual}}, {{company_name}} provides:\n\n' +
+          '11.1 Agreed Offer-Specific Benefits & Perks\n{{benefits}}\n\n' +
+          '11.2 Statutory & Core MNC Benefits\n' +
+          '• Employees\' Provident Fund (EPF) & Gratuity as per statutory norms.\n' +
+          '• Group Medical Insurance (Employee + Spouse + up to 2 dependent children).\n' +
+          '• Group Term Life & Personal Accident Cover from Day 1.\n' +
+          '• Annual Preventive Health Checkup & Employee Assistance Program (EAP).\n\n' +
+          '11.3 Additional Employment Terms\n{{employment_terms}}'
+        ),
+      });
+    }
+    if (pages.length > 0 && !secCodes.has('ANNEXURE_D')) {
+      pages.push({
+        page_number: pages.length + 1,
+        section_code: 'ANNEXURE_D',
+        title: 'Annexure D — BGV Consent, Asset Undertaking & Signatures',
+        content: renderTxt(
+          'ANNEXURE D — BACKGROUND VERIFICATION CONSENT, ASSET UNDERTAKING & FINAL ACCEPTANCE\n\n' +
+          '12.1 Background Verification Authorization\n' +
+          'I authorize {{company_name}} and its accredited verification partners to verify my identity, address, education, prior employment, references, and legally permitted background checks (initial report in 2–3 days, final report in 30–45 days).\n\n' +
+          '12.2 Document Integrity & Lock Policy\n' +
+          'All submitted onboarding documents are genuine and remain locked post-submission unless HR authorizes controlled resubmission.\n\n' +
+          '12.3 Formal Acceptance\n' +
+          'I, {{candidate_name}}, accept all pages of this Offer & Appointment Pack for {{job_title}} at {{work_location}} and confirm my joining date of {{joining_date}}.'
+        ),
+      });
+    }
+
+    const pctRows: any[] = selTpl?.salary_breakup_pcts || [];
+    const breakupRows = pctRows.map((r: any) => {
+      const pct = Number(r.pct || 0);
+      const annual = Math.round(totalInr * (pct / 100));
+      return {
+        component: r.component || 'Component',
+        pct,
+        annual_inr: annual,
+        monthly_inr: Math.round(annual / 12),
+        notes: r.notes || '',
+      };
+    });
+    const salaryTableHtml = breakupRows.length > 0
+      ? `<table>
+          <thead>
+            <tr>
+              <th>Component</th>
+              <th style="text-align:right">%</th>
+              <th style="text-align:right">Monthly (INR)</th>
+              <th style="text-align:right">Annual (INR)</th>
+              <th>Notes</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${breakupRows.map((r) => `<tr>
+              <td style="font-weight:600">${esc(r.component)}</td>
+              <td style="text-align:right">${esc(r.pct)}%</td>
+              <td style="text-align:right">${esc(fmtINR(r.monthly_inr))}</td>
+              <td style="text-align:right;font-weight:600">${esc(fmtINR(r.annual_inr))}</td>
+              <td style="color:#475569">${esc(r.notes)}</td>
+            </tr>`).join('')}
+            <tr class="total">
+              <td>Total Annual Cost to Company (CTC)</td>
+              <td style="text-align:right">100%</td>
+              <td style="text-align:right">${esc(fmtINR(breakupRows.reduce((s, r) => s + r.monthly_inr, 0)))}</td>
+              <td style="text-align:right">${esc(fmtINR(totalInr))}</td>
+              <td></td>
+            </tr>
+          </tbody>
+        </table>`
+      : `<table>
+          <thead><tr><th>Compensation Component</th><th style="text-align:right;">Annual (INR)</th></tr></thead>
+          <tbody>
+            <tr><td>Fixed Annual CTC</td><td style="text-align:right;">${esc(fmtINR(fixedInr))}</td></tr>
+            <tr><td>Variable Pay</td><td style="text-align:right;">${esc(fmtINR(varInr))}</td></tr>
+            ${bonusInr > 0 ? `<tr><td>Joining Bonus</td><td style="text-align:right;">${esc(fmtINR(bonusInr))}</td></tr>` : ''}
+            <tr class="total"><td>Total Annual CTC</td><td style="text-align:right;">${esc(fmtINR(totalInr))}</td></tr>
+          </tbody>
+        </table>`;
+
+    const hrName = selTpl?.hr_signatory_name || selTpl?.signatory_name || 'VP — People & Talent Acquisition';
+    const hrTitle = selTpl?.hr_signatory_title || 'HR Authorized Signatory';
+    const ownerName = selTpl?.owner_signatory_name || 'Company Owner / Managing Director';
+    const ownerTitle = selTpl?.owner_signatory_title || 'Company Owner';
+    const sigHrImg = selTpl?.hr_signature_data_url
+      ? `<img src="${selTpl.hr_signature_data_url}" style="max-height:44px;max-width:150px;object-fit:contain" />`
+      : `<span style="color:#94a3b8">____________________</span>`;
+    const sigOwnerImg = selTpl?.owner_signature_data_url
+      ? `<img src="${selTpl.owner_signature_data_url}" style="max-height:44px;max-width:150px;object-fit:contain" />`
+      : `<span style="color:#94a3b8">____________________</span>`;
+    const sigHrMini = selTpl?.hr_signature_data_url
+      ? `<img src="${selTpl.hr_signature_data_url}" style="max-height:24px;max-width:100px;object-fit:contain" />`
+      : `<span style="color:#94a3b8">____________</span>`;
+    const sigOwnerMini = selTpl?.owner_signature_data_url
+      ? `<img src="${selTpl.owner_signature_data_url}" style="max-height:24px;max-width:100px;object-fit:contain" />`
+      : `<span style="color:#94a3b8">____________</span>`;
+
+    const totalPages = pages.length || 1;
+    const tplLabel = selTpl ? `${selTpl.name} · ${totalPages} Pages (${selTpl.version || 'v2.0'})` : 'MNC Standard Offer Pack';
+
+    const pagesHtml = pages.length > 0
+      ? pages.map((p, idx) => {
+          const isLast = idx === pages.length - 1;
+          const isAnnB = p.section_code === 'ANNEXURE_B';
+          return `<div class="sheet${isLast ? ' last-sheet' : ''}">
+            <div>
+              <div class="hdr">
+                <div>
+                  <div class="co">${esc(compName)}</div>
+                  <div class="sub">Ref: ${esc(refId)} · Template: ${esc(selTpl?.name || 'MNC Standard Offer Pack')} (${esc(selTpl?.version || 'v2.0')})</div>
+                </div>
+                <div class="hdr-r">
+                  <div class="conf">CONFIDENTIAL · DRAFT PREVIEW</div>
+                  <div>Page ${idx + 1} of ${totalPages}</div>
+                </div>
+              </div>
+              <h2>${esc(p.page_number || idx + 1)}. ${esc(p.title)}</h2>
+              <div class="body-txt">${esc(p.content)}</div>
+              ${isAnnB ? salaryTableHtml : ''}
+            </div>
+            <div class="ftr-wrap">
+              ${isLast ? `
+                <div class="sigs-full">
+                  <div><div class="meta">HR Authorized Signatory</div><div class="sig-slot">${sigHrImg}</div><strong>${esc(hrName)}</strong><div class="sub">${esc(hrTitle)}</div></div>
+                  <div><div class="meta">Company Owner / Director</div><div class="sig-slot">${sigOwnerImg}</div><strong>${esc(ownerName)}</strong><div class="sub">${esc(ownerTitle)}</div></div>
+                  <div><div class="meta">Candidate Acceptance</div><div class="sig-slot"><span style="color:#94a3b8;font-size:11px">Pending E-Signature</span></div><strong>${esc(reqObj.candidate_name)}</strong><div class="sub">Candidate</div></div>
+                </div>` : `
+                <div class="sigs-mini">
+                  <div><div class="sig-mini-slot">${sigHrMini}</div><div><strong>HR:</strong> ${esc(hrName)}</div></div>
+                  <div><div class="sig-mini-slot">${sigOwnerMini}</div><div><strong>Owner:</strong> ${esc(ownerName)}</div></div>
+                  <div style="text-align:right"><div class="sig-mini-slot" style="justify-content:flex-end"><span style="color:#94a3b8">Pending Sign</span></div><div><strong>Candidate:</strong> ${esc(reqObj.candidate_name)}</div></div>
+                </div>`}
+              <div class="ftr">
+                <span>${esc(compName)} — ${esc(selTpl?.name || 'Offer & Appointment Letter Pack')}</span>
+                <span>Candidate: ${esc(reqObj.candidate_name)} · Page ${idx + 1} of ${totalPages}</span>
+              </div>
+            </div>
+          </div>`;
+        }).join('')
+      : `<div class="sheet last-sheet">
+          <div class="meta">${esc(compName)} · ${esc(tplLabel)}</div>
+          <h1>Offer &amp; Appointment Letter</h1>
+          <span class="req">${esc(refId)}</span>
+          <p style="margin-top:20px;">Dear <strong>${esc(reqObj.candidate_name)}</strong>,</p>
+          <p>We are pleased to offer you the position of <strong>${esc(designation)}</strong>${workLoc ? ` based in <strong>${esc(workLoc)}</strong>` : ''}.${joiningDt ? ` Your expected date of joining is <strong>${esc(joiningDt)}</strong>.` : ''}</p>
+          ${salaryTableHtml}
+          <div class="grid">
+            <div class="box"><div class="meta">Probation</div><strong>${esc(offerForm.probation_months)} months</strong></div>
+            <div class="box"><div class="meta">Notice Period</div><strong>${esc(offerForm.notice_period_days)} days</strong></div>
+            <div class="box"><div class="meta">Valid Until</div><strong>${esc(validityDt)}</strong></div>
+          </div>
+          ${offerForm.benefits ? `<div class="meta" style="margin-top:16px;">Benefits &amp; Perks</div><p>${esc(offerForm.benefits).replace(/\n/g, '<br/>')}</p>` : ''}
+          ${offerForm.employment_terms ? `<div class="meta" style="margin-top:16px;">Employment Terms</div><p>${esc(offerForm.employment_terms).replace(/\n/g, '<br/>')}</p>` : ''}
+          <div class="sigs-full">
+            <div><div class="meta">HR Authorized Signatory</div><div class="sig-slot">${sigHrImg}</div><strong>${esc(hrName)}</strong></div>
+            <div><div class="meta">Company Owner / Director</div><div class="sig-slot">${sigOwnerImg}</div><strong>${esc(ownerName)}</strong></div>
+            <div><div class="meta">Candidate Acceptance</div><div class="sig-slot"><span style="color:#94a3b8;font-size:11px">Pending E-Signature</span></div><strong>${esc(reqObj.candidate_name)}</strong></div>
+          </div>
+        </div>`;
+
+    const html = `<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8" />
+  <title>${esc(selTpl?.name || 'Offer Letter')} (${totalPages} Pages) — ${esc(reqObj.candidate_name)}</title>
+  <style>
+    @page { size: A4; margin: 14mm 15mm; }
+    * { box-sizing: border-box; }
+    body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; color: #0f172a; margin: 0; padding: 20px; background: #e2e8f0; }
+    .toolbar { position: sticky; top: 10px; z-index: 20; max-width: 820px; margin: 0 auto 14px; display: flex; justify-content: space-between; align-items: center; gap: 12px; background: #0f172a; color: #fff; padding: 10px 16px; border-radius: 10px; box-shadow: 0 8px 24px rgba(15,23,42,0.22); }
+    .btn { background: ${accent}; color: #fff; border: 0; padding: 8px 16px; border-radius: 8px; font-weight: 700; cursor: pointer; font-size: 12.5px; white-space: nowrap; }
+    .sheet { max-width: 820px; min-height: 1060px; margin: 0 auto 22px; background: #fff; border-top: 6px solid ${accent}; border-radius: 6px; padding: 34px 40px 26px; box-shadow: 0 10px 28px rgba(15,23,42,0.10); display: flex; flex-direction: column; justify-content: space-between; page-break-after: always; }
+    .last-sheet { page-break-after: auto; }
+    .hdr { display: flex; justify-content: space-between; align-items: flex-start; border-bottom: 2px solid #0f172a; padding-bottom: 10px; margin-bottom: 18px; }
+    .co { font-size: 17px; font-weight: 800; color: #0f172a; }
+    .sub { font-size: 10px; color: #475569; margin-top: 2px; }
+    .hdr-r { text-align: right; font-size: 10px; color: #475569; }
+    .conf { font-weight: 800; color: ${accent}; letter-spacing: .04em; }
+    h1 { font-size: 22px; margin: 4px 0; }
+    h2 { font-size: 14.5px; font-weight: 800; color: #0f172a; margin: 0 0 12px; }
+    .meta { font-size: 10px; color: #64748b; text-transform: uppercase; letter-spacing: .06em; font-weight: 700; }
+    .req { display: inline-block; margin-top: 6px; padding: 3px 10px; background: #eef2ff; color: #3730a3; border-radius: 99px; font-size: 11px; font-weight: 700; }
+    .body-txt { font-size: 12px; line-height: 1.68; color: #1e293b; white-space: pre-line; }
+    p { font-size: 12.5px; line-height: 1.65; color: #334155; }
+    table { width: 100%; border-collapse: collapse; margin: 16px 0; font-size: 11px; }
+    th, td { padding: 7px 9px; border: 1px solid #cbd5e1; text-align: left; }
+    th { background: #0f172a; color: #fff; font-size: 10.5px; text-transform: uppercase; letter-spacing: .04em; }
+    .total td { background: #eef2ff; font-weight: 800; color: #1e1b4b; }
+    .grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; margin: 16px 0; }
+    .box { background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 8px; padding: 10px 12px; font-size: 12px; }
+    .ftr-wrap { margin-top: 22px; }
+    .sigs-full { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 18px; padding-top: 14px; border-top: 2px solid #e2e8f0; font-size: 11px; }
+    .sig-slot { height: 48px; display: flex; align-items: center; margin: 6px 0; }
+    .sigs-mini { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 12px; padding-top: 10px; border-top: 1px dashed #cbd5e1; font-size: 9.5px; color: #334155; align-items: end; }
+    .sig-mini-slot { height: 26px; display: flex; align-items: center; }
+    .ftr { margin-top: 8px; padding-top: 6px; border-top: 1px solid #cbd5e1; display: flex; justify-content: space-between; font-size: 9.5px; color: #64748b; }
+    @media print {
+      body { background: #fff; padding: 0; }
+      .toolbar { display: none; }
+      .sheet { box-shadow: none; border-radius: 0; margin: 0; padding: 0; min-height: 92vh; max-width: none; }
+    }
+  </style>
+</head>
+<body>
+  <div class="toolbar">
+    <span style="font-size:12px;font-weight:700;">${esc(tplLabel)} · ${esc(reqObj.candidate_name)}</span>
+    <button class="btn" onclick="window.print()">Print / Save ${totalPages}-Page PDF</button>
+  </div>
+  ${pagesHtml}
+</body>
+</html>`;
+    const blob = new Blob([html], { type: 'text/html;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const win = window.open(url, '_blank');
+    if (!win) {
+      URL.revokeObjectURL(url);
+      toast('Popup blocked — please allow popups to preview PDF in a new tab.', 'error');
+      return;
+    }
+    setTimeout(() => URL.revokeObjectURL(url), 60_000);
+  };
+
   const data = q.data?.data;
-  const requests: any[] = data?.requests || [];
+  const allRequests: any[] = data?.requests || [];
+  const ONBOARDING_ELIGIBLE_STATUSES = new Set([
+    'Selected',
+    'Offer Released',
+    'Offer Accepted',
+    'Offer Confirmed',
+    'Joining Confirmed',
+    'Onboarded',
+    'BGV In Progress',
+    'BGV Completed',
+  ]);
+  const requests: any[] = mode === 'onboarding'
+    ? allRequests.filter((r) => ONBOARDING_ELIGIBLE_STATUSES.has(r.status) || Boolean(r.offer) || Boolean(r.employee_id))
+    : allRequests;
   const teamMembers: any[] = data?.team_members || [];
   const metrics = data?.metrics || {};
   const stages = data?.stages || { recruitment: [], documents: [], bgv: [], bgv_outcomes: [] };
@@ -1588,10 +1885,28 @@ export const LifecycleBgvPage: React.FC<{ mode?: 'onboarding' | 'bgv' | 'all'; i
                 const sel = offerTemplates.find((t) => t.id === offerForm.template_id) || offerTemplates[0];
                 if (!sel) return null;
                 return (
-                  <div className="text-[10.5px] text-indigo-800/90 flex flex-wrap gap-x-3 gap-y-0.5">
-                    <span><strong>Pages:</strong> {(sel.pages || []).length} (incl. Annexures A–D)</span>
-                    <span><strong>HR Sig:</strong> {sel.hr_signature_data_url ? '✓ Uploaded' : 'Not set'}</span>
-                    <span><strong>Owner Sig:</strong> {sel.owner_signature_data_url ? '✓ Uploaded' : 'Not set'}</span>
+                  <div className="text-[10.5px] text-indigo-800/90 flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
+                    <div className="flex flex-wrap gap-x-3 gap-y-0.5">
+                      <span><strong>Pages:</strong> {(sel.pages || []).length} (incl. Annexures A–D)</span>
+                      <span><strong>HR Sig:</strong> {sel.hr_signature_data_url ? '✓ Uploaded' : 'Not set'}</span>
+                      <span><strong>Owner Sig:</strong> {sel.owner_signature_data_url ? '✓ Uploaded' : 'Not set'}</span>
+                    </div>
+                    <div className="flex items-center gap-3">
+                      <button
+                        type="button"
+                        onClick={() => openSelectedTemplatePdf(activeReq, sel)}
+                        className="font-extrabold text-emerald-700 hover:underline"
+                      >
+                        Open {(sel.pages || []).length}-Page PDF ↗
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setShowOfferPreview(true)}
+                        className="font-extrabold text-indigo-700 hover:underline"
+                      >
+                        Preview Selected Template →
+                      </button>
+                    </div>
                   </div>
                 );
               })()}
@@ -1631,13 +1946,17 @@ export const LifecycleBgvPage: React.FC<{ mode?: 'onboarding' | 'bgv' | 'all'; i
             <label className="block space-y-1"><span className="font-bold">Employment Terms</span>
               <textarea rows={2} value={offerForm.employment_terms} onChange={(e) => setOfferForm({ ...offerForm, employment_terms: e.target.value })} placeholder="Offer contingent upon successful document & BGV verification." className={inputCls} style={inputStyle} />
             </label>
-            <div className="flex justify-end gap-2">
-              <Button size="sm" variant="outline" onClick={() => setShowOfferModal(false)}>Cancel</Button>
-              <Button
-                size="sm"
-                variant="jade"
-                loading={releaseOfferMut.isPending}
-                onClick={() => releaseOfferMut.mutate({
+            <div className="flex flex-wrap justify-between items-center gap-2 pt-1">
+              <Button size="sm" variant="outline" onClick={() => setShowOfferPreview(true)}>
+                <Eye className="w-3.5 h-3.5" /> Preview Offer
+              </Button>
+              <div className="flex gap-2">
+                <Button size="sm" variant="outline" onClick={() => setShowOfferModal(false)}>Cancel</Button>
+                <Button
+                  size="sm"
+                  variant="jade"
+                  loading={releaseOfferMut.isPending}
+                  onClick={() => releaseOfferMut.mutate({
                   rid: activeReq.id,
                   body: {
                     ...offerForm,
@@ -1651,10 +1970,167 @@ export const LifecycleBgvPage: React.FC<{ mode?: 'onboarding' | 'bgv' | 'all'; i
               >
                 Release Offer Letter
               </Button>
+              </div>
             </div>
           </div>
         </Modal>
       )}
+
+      {/* Modal: Live Offer Letter Preview */}
+      {showOfferPreview && activeReq && (() => {
+        const selTpl = getSelectedOfferTemplate();
+        const accent = selTpl?.accent_color || '#1E40AF';
+        const totalInr = Number(offerForm.compensation_annual || 0);
+        const fixedInr = offerForm.fixed_ctc_annual === '' ? Math.round(totalInr * 0.9) : Number(offerForm.fixed_ctc_annual);
+        const varInr = offerForm.variable_pay_annual === '' ? Math.max(0, totalInr - fixedInr) : Number(offerForm.variable_pay_annual);
+        const bonusInr = offerForm.joining_bonus_annual === '' ? 0 : Number(offerForm.joining_bonus_annual);
+        const rawLen = (selTpl?.pages || []).length;
+        const secSet = new Set((selTpl?.pages || []).map((p: any) => p.section_code));
+        const pdfPageCount = rawLen > 0 ? rawLen + (secSet.has('ANNEXURE_C') ? 0 : 1) + (secSet.has('ANNEXURE_D') ? 0 : 1) : 1;
+        return (
+          <Modal title={`Offer Preview — ${activeReq.candidate_name}`} onClose={() => setShowOfferPreview(false)}>
+            <div className="space-y-4 text-xs max-h-[78vh] overflow-y-auto pr-1">
+              {offerTemplates.length > 0 && (
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border px-3 py-2 bg-slate-50" style={{ borderColor: 'var(--hs-border)' }}>
+                  <span className="text-[10.5px] font-extrabold uppercase tracking-wider text-slate-500">Selected Template</span>
+                  <select
+                    value={offerForm.template_id || selTpl?.id || ''}
+                    onChange={(e) => setOfferForm({ ...offerForm, template_id: e.target.value })}
+                    className="px-2.5 py-1.5 rounded-lg border text-xs font-bold bg-white outline-none max-w-full"
+                    style={{ borderColor: 'var(--hs-border)' }}
+                  >
+                    {offerTemplates.map((t) => (
+                      <option key={t.id} value={t.id}>
+                        {t.name} — {(t.pages || []).length} Pages ({t.version || 'v2.0'}){t.is_default ? ' · Default' : ''}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
+              <div className="rounded-2xl border overflow-hidden bg-white shadow-sm" style={{ borderColor: 'var(--hs-border)' }}>
+                <div className="h-2 w-full" style={{ backgroundColor: accent }} />
+                <div className="p-5 space-y-4">
+                  <div className="flex flex-wrap items-start justify-between gap-2 border-b pb-3" style={{ borderColor: 'var(--hs-border)' }}>
+                    <div>
+                      <div className="text-[10px] font-extrabold uppercase tracking-widest text-slate-400">
+                        {selTpl ? `${selTpl.name} · ${(selTpl.pages || []).length} Pages (${selTpl.version || 'v2.0'})` : 'MNC Standard 12-Page Offer Pack'}
+                      </div>
+                      <h3 className="text-lg font-black text-slate-900 mt-0.5">Offer &amp; Appointment Letter</h3>
+                      <div className="text-[11px] font-mono-num text-indigo-700 font-bold">{activeReq.recruitment_request_id}</div>
+                    </div>
+                    <Badge tone="jade">Draft Preview</Badge>
+                  </div>
+
+                  <div className="space-y-1.5 text-slate-700 leading-relaxed">
+                    <p>Dear <strong>{activeReq.candidate_name}</strong>,</p>
+                    <p>
+                      We are pleased to offer you the position of <strong>{offerForm.designation || activeReq.job_title}</strong>
+                      {offerForm.work_location ? <> based in <strong>{offerForm.work_location}</strong></> : null}.
+                      {offerForm.joining_date ? <> Your expected date of joining is <strong>{offerForm.joining_date}</strong>.</> : null}
+                    </p>
+                  </div>
+
+                  <div className="rounded-xl border border-slate-200 overflow-hidden">
+                    <div className="px-3 py-2 bg-slate-50 border-b border-slate-200 text-[10.5px] font-extrabold uppercase tracking-wider text-slate-600">
+                      Compensation Summary (Annual INR)
+                    </div>
+                    <div className="divide-y divide-slate-100 font-mono-num">
+                      <div className="px-3 py-2 flex justify-between"><span className="font-sans text-slate-600">Fixed Annual CTC</span><strong>₹{fixedInr.toLocaleString('en-IN')}</strong></div>
+                      <div className="px-3 py-2 flex justify-between"><span className="font-sans text-slate-600">Variable Pay</span><strong>₹{varInr.toLocaleString('en-IN')}</strong></div>
+                      {bonusInr > 0 && (
+                        <div className="px-3 py-2 flex justify-between"><span className="font-sans text-slate-600">Joining Bonus</span><strong>₹{bonusInr.toLocaleString('en-IN')}</strong></div>
+                      )}
+                      <div className="px-3 py-2.5 flex justify-between bg-indigo-50/70 text-indigo-950 font-black">
+                        <span className="font-sans">Total Annual CTC</span>
+                        <span>₹{totalInr.toLocaleString('en-IN')}</span>
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 text-[11px]">
+                    <div className="p-2.5 rounded-lg bg-slate-50 border border-slate-200">
+                      <div className="text-[9.5px] uppercase font-bold text-slate-400">Probation</div>
+                      <div className="font-extrabold text-slate-900">{offerForm.probation_months} months</div>
+                    </div>
+                    <div className="p-2.5 rounded-lg bg-slate-50 border border-slate-200">
+                      <div className="text-[9.5px] uppercase font-bold text-slate-400">Notice Period</div>
+                      <div className="font-extrabold text-slate-900">{offerForm.notice_period_days} days</div>
+                    </div>
+                    <div className="p-2.5 rounded-lg bg-slate-50 border border-slate-200">
+                      <div className="text-[9.5px] uppercase font-bold text-slate-400">Valid Until</div>
+                      <div className="font-extrabold text-slate-900">{offerForm.validity_date || '—'}</div>
+                    </div>
+                  </div>
+
+                  {offerForm.benefits && (
+                    <div>
+                      <div className="text-[10px] uppercase font-extrabold text-slate-400 mb-0.5">Benefits &amp; Perks</div>
+                      <p className="text-[11px] text-slate-600 whitespace-pre-wrap">{offerForm.benefits}</p>
+                    </div>
+                  )}
+                  {offerForm.employment_terms && (
+                    <div>
+                      <div className="text-[10px] uppercase font-extrabold text-slate-400 mb-0.5">Employment Terms</div>
+                      <p className="text-[11px] text-slate-600 whitespace-pre-wrap">{offerForm.employment_terms}</p>
+                    </div>
+                  )}
+
+                  {selTpl && (selTpl.hr_signature_data_url || selTpl.owner_signature_data_url) && (
+                    <div className="grid grid-cols-2 gap-4 pt-3 border-t border-slate-200">
+                      <div>
+                        {selTpl.hr_signature_data_url && (
+                          <img src={selTpl.hr_signature_data_url} alt="HR Signature" className="h-10 object-contain mb-1" />
+                        )}
+                        <div className="text-[10px] font-bold text-slate-500">HR Authorized Signatory</div>
+                      </div>
+                      <div>
+                        {selTpl.owner_signature_data_url && (
+                          <img src={selTpl.owner_signature_data_url} alt="Owner Signature" className="h-10 object-contain mb-1" />
+                        )}
+                        <div className="text-[10px] font-bold text-slate-500">Company Authorized Signatory</div>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              </div>
+
+              <div className="flex flex-wrap justify-between items-center gap-2">
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={() => openSelectedTemplatePdf(activeReq, selTpl)}
+                >
+                  Open {pdfPageCount}-Page PDF in New Tab ↗
+                </Button>
+                <div className="flex gap-2">
+                  <Button size="sm" variant="outline" onClick={() => setShowOfferPreview(false)}>Back to Edit</Button>
+                  <Button
+                    size="sm"
+                    variant="jade"
+                    loading={releaseOfferMut.isPending}
+                    onClick={() => {
+                      setShowOfferPreview(false);
+                      releaseOfferMut.mutate({
+                        rid: activeReq.id,
+                        body: {
+                          ...offerForm,
+                          fixed_ctc_annual: offerForm.fixed_ctc_annual === '' ? null : Number(offerForm.fixed_ctc_annual),
+                          variable_pay_annual: offerForm.variable_pay_annual === '' ? null : Number(offerForm.variable_pay_annual),
+                          joining_bonus_annual: offerForm.joining_bonus_annual === '' ? null : Number(offerForm.joining_bonus_annual),
+                          probation_months: Number(offerForm.probation_months),
+                          notice_period_days: Number(offerForm.notice_period_days),
+                        },
+                      });
+                    }}
+                  >
+                    Confirm &amp; Release Offer
+                  </Button>
+                </div>
+              </div>
+            </div>
+          </Modal>
+        );
+      })()}
 
       {/* Modal: Multi-Page MNC Offer / Appointment Letter Pack Viewer & PDF Print */}
       {showLetterModal && activeReq?.offer && (

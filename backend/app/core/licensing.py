@@ -105,12 +105,27 @@ def resolve_role_license_policy(plan_code: str) -> dict:
     return dict(PLAN_ROLE_LICENSES["free"])
 
 
+def get_auto_provisioned_dummy_user_ids(db: Session, company_id: str) -> set[str]:
+    """Return user IDs of auto-provisioned dummy department manager accounts (exempt from package seat quotas)."""
+    from app.models import PlatformSetting
+    ps = db.query(PlatformSetting).filter_by(key=f"auto_provisioned_dummy_users:{company_id}").first()
+    if ps and isinstance(ps.value_json, dict):
+        ids = ps.value_json.get("user_ids") or []
+        return {str(x) for x in ids if x}
+    return set()
+
+
 def get_company_role_license_usage(db: Session, company_id: str, plan_code: str) -> dict:
-    """Return live licensed vs used counts for Company Owner, TA Director & Recruiter."""
+    """Return live licensed vs used counts for Company Owner, TA Director & Recruiter.
+    Auto-provisioned dummy department manager accounts are excluded from package seat quotas.
+    """
     policy = resolve_role_license_policy(plan_code)
+    exempt_uids = get_auto_provisioned_dummy_user_ids(db, company_id)
     members = db.query(CompanyMember).filter_by(company_id=company_id, is_active=True).all()
     used = {"company_owner": 0, "ta_director": 0, "recruiter": 0}
     for m in members:
+        if m.user_id in exempt_uids:
+            continue
         bucket = ROLE_TO_LICENSE_BUCKET.get(m.role_code)
         if bucket:
             used[bucket] += 1

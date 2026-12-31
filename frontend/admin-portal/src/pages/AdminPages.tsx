@@ -29,6 +29,16 @@ export const AdminEntitiesPage: React.FC<{ tab: 'candidates' | 'employers' | 'jo
   const [candStatusFilter, setCandStatusFilter] = useState<'all' | 'active' | 'suspended'>('all');
   const [candPage, setCandPage] = useState(1);
   const [candPageSize, setCandPageSize] = useState(10);
+  const [viewCand, setViewCand] = useState<any | null>(null);
+  const deleteCandMut = useMutation({
+    mutationFn: (userId: string) => api.del(`/admin/candidates/${userId}`),
+    onSuccess: (r: any) => {
+      toast(r?.message || 'Candidate deleted.', 'info');
+      setViewCand(null);
+      qc.invalidateQueries({ queryKey: ['adm-candidates'] });
+    },
+    onError: (e: any) => toast(e?.message || 'Could not delete candidate', 'error'),
+  });
   const [payModalComp, setPayModalComp] = useState<any | null>(null);
   const [rejectReason, setRejectReason] = useState('');
   const [payForm, setPayForm] = useState({
@@ -1222,10 +1232,29 @@ export const AdminEntitiesPage: React.FC<{ tab: 'candidates' | 'employers' | 'jo
                       ))}
                       {(r.skills || []).length > 4 && <Badge tone="neutral">+{r.skills.length - 4}</Badge>}
                     </div>
-                    <div className="pt-2 border-t flex justify-end" style={{ borderColor: 'var(--hs-border)' }}>
+                    <div className="pt-2 border-t flex items-center justify-end gap-1.5" style={{ borderColor: 'var(--hs-border)' }}>
+                      <button
+                        type="button"
+                        onClick={() => setViewCand(r)}
+                        className="p-1.5 rounded-lg border bg-white hover:bg-slate-100 text-slate-700"
+                        style={{ borderColor: 'var(--hs-border)' }}
+                        title="View Candidate"
+                      >
+                        <Eye className="w-3.5 h-3.5" />
+                      </button>
                       <Button size="sm" variant={r.is_suspended ? 'jade' : 'danger'} onClick={() => suspendMut.mutate({ user_id: r.user_id, suspended: !r.is_suspended })}>
                         {r.is_suspended ? 'Reactivate' : 'Suspend'}
                       </Button>
+                      <button
+                        type="button"
+                        disabled={!isMaster || deleteCandMut.isPending}
+                        onClick={() => requireMasterConfirm(`DELETE candidate ${r.full_name}`, () => deleteCandMut.mutate(r.user_id))}
+                        className="p-1.5 rounded-lg border bg-white hover:bg-rose-50 text-rose-600 disabled:opacity-40"
+                        style={{ borderColor: 'var(--hs-border)' }}
+                        title="Delete Candidate"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
                     </div>
                   </div>
                 ))}
@@ -1284,9 +1313,30 @@ export const AdminEntitiesPage: React.FC<{ tab: 'candidates' | 'employers' | 'jo
                             <Badge tone={r.is_suspended ? 'rose' : 'jade'} dot>{r.is_suspended ? 'Suspended' : 'Active'}</Badge>
                           </td>
                           <td className="py-2.5 px-4 text-right whitespace-nowrap">
-                            <Button size="sm" variant={r.is_suspended ? 'jade' : 'danger'} onClick={() => suspendMut.mutate({ user_id: r.user_id, suspended: !r.is_suspended })}>
-                              {r.is_suspended ? 'Reactivate' : 'Suspend'}
-                            </Button>
+                            <div className="inline-flex items-center justify-end gap-1.5">
+                              <button
+                                type="button"
+                                onClick={() => setViewCand(r)}
+                                className="p-1.5 rounded-md border bg-white hover:bg-slate-100 text-slate-700"
+                                style={{ borderColor: 'var(--hs-border)' }}
+                                title="View Candidate"
+                              >
+                                <Eye className="w-3.5 h-3.5" />
+                              </button>
+                              <Button size="sm" variant={r.is_suspended ? 'jade' : 'danger'} onClick={() => suspendMut.mutate({ user_id: r.user_id, suspended: !r.is_suspended })}>
+                                {r.is_suspended ? 'Reactivate' : 'Suspend'}
+                              </Button>
+                              <button
+                                type="button"
+                                disabled={!isMaster || deleteCandMut.isPending}
+                                onClick={() => requireMasterConfirm(`DELETE candidate ${r.full_name}`, () => deleteCandMut.mutate(r.user_id))}
+                                className="p-1.5 rounded-md border bg-white hover:bg-rose-50 text-rose-600 disabled:opacity-40"
+                                style={{ borderColor: 'var(--hs-border)' }}
+                                title="Delete Candidate"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
+                            </div>
                           </td>
                         </tr>
                       ))}
@@ -1904,6 +1954,81 @@ export const AdminEntitiesPage: React.FC<{ tab: 'candidates' | 'employers' | 'jo
         initialTab={selectedCompanyTab}
         onClose={() => { setSelectedCompanyId(null); setSelectedCompanyTab('overview'); }}
       />
+
+      {viewCand && (
+        <Modal
+          open={Boolean(viewCand)}
+          title={`Candidate Profile — ${viewCand.full_name}`}
+          onClose={() => setViewCand(null)}
+        >
+          <div className="space-y-4 text-xs">
+            <div className="flex items-start justify-between gap-3">
+              <div className="flex items-center gap-3">
+                <div className="w-12 h-12 rounded-2xl bg-gradient-to-br from-indigo-600 to-sky-500 text-white font-extrabold text-base flex items-center justify-center shrink-0">
+                  {(viewCand.full_name || 'C').split(/\s+/).slice(0, 2).map((p: string) => p[0]?.toUpperCase()).join('')}
+                </div>
+                <div>
+                  <div className="text-base font-extrabold text-slate-900">{viewCand.full_name}</div>
+                  <div className="text-slate-500">{viewCand.email}</div>
+                  {viewCand.headline && <div className="text-indigo-700 font-semibold mt-0.5">{viewCand.headline}</div>}
+                </div>
+              </div>
+              <Badge tone={viewCand.is_suspended ? 'rose' : 'jade'} dot>
+                {viewCand.is_suspended ? 'Suspended' : 'Active'}
+              </Badge>
+            </div>
+
+            <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
+              <div className="p-3 rounded-xl bg-slate-50 border border-slate-200">
+                <div className="text-[10px] font-bold uppercase text-slate-400">City</div>
+                <div className="font-bold text-slate-900 mt-0.5">{viewCand.city || '—'}</div>
+              </div>
+              <div className="p-3 rounded-xl bg-slate-50 border border-slate-200">
+                <div className="text-[10px] font-bold uppercase text-slate-400">Experience</div>
+                <div className="font-bold font-mono-num text-slate-900 mt-0.5">{viewCand.total_experience_years ?? 0} yrs</div>
+              </div>
+              <div className="p-3 rounded-xl bg-slate-50 border border-slate-200">
+                <div className="text-[10px] font-bold uppercase text-slate-400">Completion</div>
+                <div className="font-bold font-mono-num text-slate-900 mt-0.5">{viewCand.completion_percentage ?? 0}%</div>
+              </div>
+            </div>
+
+            <div className="space-y-1.5">
+              <div className="text-[10.5px] font-extrabold uppercase tracking-wider text-slate-500">Skills</div>
+              <div className="flex flex-wrap gap-1.5">
+                {(viewCand.skills || []).length > 0
+                  ? (viewCand.skills || []).map((sk: string) => <Badge key={sk} tone="indigo">{sk}</Badge>)
+                  : <span className="text-slate-400">No skills added yet.</span>}
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-2 pt-3 border-t border-slate-200">
+              <Button
+                size="sm"
+                variant="outline"
+                className="!text-rose-700 !border-rose-200 hover:!bg-rose-50"
+                disabled={!isMaster || deleteCandMut.isPending}
+                onClick={() => requireMasterConfirm(`DELETE candidate ${viewCand.full_name}`, () => deleteCandMut.mutate(viewCand.user_id))}
+              >
+                <Trash2 className="w-3.5 h-3.5" /> Delete Candidate
+              </Button>
+              <div className="flex items-center gap-2">
+                <Button size="sm" variant="outline" onClick={() => setViewCand(null)}>Close</Button>
+                <Button
+                  size="sm"
+                  variant={viewCand.is_suspended ? 'jade' : 'danger'}
+                  onClick={() => {
+                    suspendMut.mutate({ user_id: viewCand.user_id, suspended: !viewCand.is_suspended });
+                    setViewCand({ ...viewCand, is_suspended: !viewCand.is_suspended });
+                  }}
+                >
+                  {viewCand.is_suspended ? 'Reactivate' : 'Suspend'}
+                </Button>
+              </div>
+            </div>
+          </div>
+        </Modal>
+      )}
       <AdminCompanyCredentialsModal companyId={credsCompanyId} onClose={() => setCredsCompanyId(null)} />
       <MasterAuthModal
         open={!!masterGate}

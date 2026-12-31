@@ -178,14 +178,30 @@ def my_applications(auth: AuthContext = Depends(get_current_auth), db: Session =
                 for h in (req.get("history") or [])
             ]
             app_id = req.get("application_id")
+            req_job_lc = (req.get("job_title") or "").strip().lower()
+            req_comp_lc = (comp_name or "").strip().lower()
+            existing = None
             if app_id and app_id in seen_app_ids:
                 existing = next((x for x in items if x["id"] == app_id), None)
-                if existing:
-                    existing["recruitment_request_id"] = rid
-                    existing["lifecycle_status"] = req.get("status")
-                    existing["offer_released"] = bool(req.get("offer") or req.get("status") in ("Offer Released", "Offer Accepted", "Offer Confirmed"))
-                    if safe_timeline:
-                        existing["timeline"] = safe_timeline
+            if not existing and req_job_lc:
+                existing = next(
+                    (
+                        x for x in items
+                        if (x.get("job_title") or "").strip().lower() == req_job_lc
+                        and (not req_comp_lc or (x.get("company_name") or "").strip().lower() == req_comp_lc)
+                    ),
+                    None,
+                )
+            if not existing and rid:
+                existing = next((x for x in items if x.get("recruitment_request_id") == rid), None)
+            if existing:
+                existing["recruitment_request_id"] = rid or existing.get("recruitment_request_id")
+                existing["lifecycle_status"] = req.get("status")
+                if req.get("status"):
+                    existing["status"] = req.get("status")
+                existing["offer_released"] = bool(existing.get("offer_released") or req.get("offer") or req.get("status") in ("Offer Released", "Offer Accepted", "Offer Confirmed"))
+                if safe_timeline:
+                    existing["timeline"] = safe_timeline
                 continue
             # Sourced directly from Candidate Search → Start Screening (no prior Application row)
             items.insert(0, {

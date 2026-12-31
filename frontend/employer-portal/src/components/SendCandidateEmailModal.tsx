@@ -5,7 +5,7 @@ import {
   ShieldAlert, Trash2, X,
 } from 'lucide-react';
 import {
-  API_BASE, api, Badge, Button, Input, Select, Textarea, formatLabel, useToast,
+  API_BASE, api, Badge, Button, Input, Select, Textarea, formatLabel, getAccessToken, useToast,
 } from '@hiresphere/shared-ui';
 
 interface TargetApplication {
@@ -180,7 +180,7 @@ export const SendCandidateEmailModal: React.FC<{
 
   const sendMut = useMutation({
     mutationFn: async () => {
-      const token = localStorage.getItem('hs_access_token');
+      const token = getAccessToken();
       const fd = new FormData();
       fd.append('subject', subject.trim());
       fd.append('body', body.trim());

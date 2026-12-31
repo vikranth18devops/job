@@ -53,7 +53,7 @@ const STACK_CAT_STYLE: Record<Exclude<StackCat, 'All'>, { bg: string; color: str
  * 2) Popular Tech Stacks (Ecosystem filter pills + demand % bars)
  * 3) Top Hiring Companies (Verified company cards with open role counts)
  */
-export const MarketplaceExplorerSections: React.FC = () => {
+export const MarketplaceExplorerSections: React.FC<{ excludeJobIds?: string[] }> = ({ excludeJobIds = [] }) => {
   const nav = useNavigate();
   const [selectedStack, setSelectedStack] = useState('');
   const [stackCat, setStackCat] = useState<StackCat>('All');
@@ -95,7 +95,9 @@ export const MarketplaceExplorerSections: React.FC = () => {
   const displayedStacks = showAllStacks ? visibleStacks : visibleStacks.slice(0, 12);
   const totalOpenRoles = Math.max(1, cat?.total_jobs || allJobs.length || 1);
 
+  const excludeSet = new Set(excludeJobIds);
   const filtered = allJobs.filter((j) => {
+    if (excludeSet.has(j.id)) return false;
     if (selectedStack && !(j.skills || []).includes(selectedStack)) return false;
     if (selectedCompany && j.company_id !== selectedCompany) return false;
     if (workMode && j.work_mode !== workMode) return false;

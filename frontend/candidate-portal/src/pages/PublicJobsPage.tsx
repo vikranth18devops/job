@@ -2,10 +2,11 @@ import React, { useEffect, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useNavigate } from 'react-router-dom';
 import {
-  ArrowRight, ArrowUpRight, Briefcase, Building2, CheckCircle2, ChevronLeft, ChevronRight,
+  ArrowRight, ArrowUpRight, Briefcase, Building2, Calendar, CheckCircle2, ChevronLeft, ChevronRight,
   Database, Filter, Layers, LayoutGrid, List, Lock, MapPin, RotateCcw,
   Search, ShieldCheck, Sparkles, Star, Table2, Users, Zap,
 } from 'lucide-react';
+import { BookDemoModal } from '../components/BookDemoModal';
 import {
   api, AppFooter, Badge, Button, Card, CompanyLogo, HireSphereLogo, Input, Modal,
   SocialAuthButtons, TechStackLogo, setSession, useAuth, useTheme, useToast,
@@ -58,6 +59,7 @@ export const PublicJobsPage: React.FC = () => {
   const [searchQ, setSearchQ] = useState('');
   const [selectedStack, setSelectedStack] = useState<string>('');
   const [stackCat, setStackCat] = useState<StackCat>('All');
+  const [showDemoModal, setShowDemoModal] = useState(false);
   const [showAllStacks, setShowAllStacks] = useState(false);
   const [selectedCompany, setSelectedCompany] = useState<string>('');
   const [workMode, setWorkMode] = useState<string>('');
@@ -200,6 +202,14 @@ export const PublicJobsPage: React.FC = () => {
                 {item.label}
               </button>
             ))}
+            <button
+              type="button"
+              onClick={() => setShowDemoModal(true)}
+              className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-full text-xs font-bold text-white bg-gradient-to-r from-blue-600 via-indigo-600 to-violet-600 shadow-sm hover:opacity-95 transition"
+            >
+              <Calendar className="w-3.5 h-3.5" />
+              Book Demo · ATS, Payroll &amp; HRMS
+            </button>
           </nav>
 
           <div className="flex items-center gap-2 shrink-0">
@@ -928,6 +938,8 @@ export const PublicJobsPage: React.FC = () => {
           )}
         </div>
       </Modal>
+
+      <BookDemoModal open={showDemoModal} onClose={() => setShowDemoModal(false)} />
 
       <AppFooter
         portalLabel="Job Marketplace"

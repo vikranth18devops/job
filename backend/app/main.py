@@ -12,6 +12,7 @@ from prometheus_client import CONTENT_TYPE_LATEST, generate_latest
 from sqlalchemy import text
 
 from app.admin.router import router as admin_router
+from app.employers.support import public_demo_router
 from app.ai.router import router as ai_router
 from app.applications.router import router as applications_router
 from app.ats.router import router as ats_router
@@ -151,6 +152,7 @@ app.include_router(billing_router, prefix=prefix)
 app.include_router(ai_router, prefix=prefix)
 app.include_router(notifications_router, prefix=prefix)
 app.include_router(admin_router, prefix=prefix)
+app.include_router(public_demo_router, prefix=prefix)
 
 
 @app.get("/", tags=["Root"])

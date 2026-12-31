@@ -261,13 +261,13 @@ export const ScreeningPage: React.FC = () => {
       candidate_notes: sc.candidate_notes || '',
       internal_notes: sc.internal_notes || '',
     });
-    if (!hasSaved) {
+    if (active?.id) {
       setZoomForm((prev) => ({
         ...prev,
-        title: `L1 Technical Interview — ${active.job_title}`,
+        title: `${active.job_title || 'Job Role'}`,
       }));
     }
-  }, [active?.id, active?.screening?.updated_at]);
+  }, [active?.id, active?.job_title, active?.screening?.updated_at]);
 
   const invalidate = () => {
     qc.invalidateQueries({ queryKey: ['emp-lifecycle-bgv'] });
@@ -885,75 +885,104 @@ export const ScreeningPage: React.FC = () => {
                       </Link>
                     </div>
 
-                    {/* 1. Compensation, Role Budget & Logistics */}
-                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 text-xs">
-                      <div className="rounded-xl border p-2.5" style={{ backgroundColor: curCtc == null ? '#FFF7ED' : 'var(--hs-surface-alt)', borderColor: curCtc == null ? '#FDBA74' : 'var(--hs-border)' }}>
-                        <div className="text-[10px] font-bold uppercase" style={{ color: 'var(--hs-muted)' }}>Current CTC</div>
-                        <div className="font-extrabold mt-0.5">{curCtc != null ? `₹${curCtc} LPA` : 'Not saved'}</div>
-                      </div>
-                      <div className="rounded-xl border p-2.5" style={{ backgroundColor: expCtc == null ? '#FFF7ED' : 'var(--hs-surface-alt)', borderColor: expCtc == null ? '#FDBA74' : 'var(--hs-border)' }}>
-                        <div className="text-[10px] font-bold uppercase" style={{ color: 'var(--hs-muted)' }}>Expected CTC</div>
-                        <div className="font-extrabold mt-0.5">
-                          {expCtc != null ? `₹${expCtc} LPA` : 'Not saved'}
-                          {hikePct != null && <span className="ml-1 text-[10px] font-bold text-indigo-700">(+{hikePct}%)</span>}
+                    {/* 1. Swiss Editorial Split Ledger — Compensation vs Logistics */}
+                    <div className="rounded-3xl border border-stone-300 bg-[#FAF9F6] p-5 grid grid-cols-1 lg:grid-cols-12 gap-5 items-center">
+                      <div className="lg:col-span-5 flex items-center gap-4">
+                        <div className="w-20 h-20 rounded-full border-4 border-teal-600 bg-white flex flex-col items-center justify-center shrink-0 shadow-sm">
+                          <span className="font-mono-num text-xl font-black leading-none text-stone-900">{panelAvg ?? '—'}</span>
+                          <span className="text-[9px] font-extrabold uppercase tracking-widest text-teal-700 mt-0.5">/ 5 AVG</span>
+                        </div>
+                        <div className="space-y-1 min-w-0">
+                          <div className="text-[10px] font-extrabold uppercase tracking-[0.18em] text-stone-500">Compensation Snapshot</div>
+                          <div className="flex items-baseline gap-2 flex-wrap">
+                            <span className="text-2xl font-black font-mono-num text-stone-900">{expCtc != null ? `₹${expCtc}L` : '—'}</span>
+                            <span className="text-[11px] font-semibold text-stone-500">from {curCtc != null ? `₹${curCtc}L` : '—'}</span>
+                            {hikePct != null && <span className="px-2 py-0.5 rounded-full bg-amber-100 text-amber-900 border border-amber-300 text-[10px] font-black">+{hikePct}%</span>}
+                          </div>
+                          <div className="text-[11px] font-semibold text-stone-600">
+                            Budget: <strong className="font-mono-num text-teal-800">{budgetMinLpa != null && budgetMaxLpa != null ? `₹${budgetMinLpa}–${budgetMaxLpa} LPA` : 'Open'}</strong>
+                            {' · '}{sc.notice_period_days ?? cp.notice_period_days ?? '—'}d notice · {cp.total_experience_years ?? '—'}y · {sc.preferred_location || cp.city || '—'}
+                          </div>
                         </div>
                       </div>
-                      <div className="rounded-xl border p-2.5" style={{ backgroundColor: 'var(--hs-surface-alt)', borderColor: 'var(--hs-border)' }}>
-                        <div className="text-[10px] font-bold uppercase" style={{ color: 'var(--hs-muted)' }}>Role Budget</div>
-                        <div className="font-extrabold mt-0.5">{budgetMinLpa != null && budgetMaxLpa != null ? `₹${budgetMinLpa}–${budgetMaxLpa} LPA` : 'Open / Unset'}</div>
-                      </div>
-                      <div className="rounded-xl border p-2.5" style={{ backgroundColor: 'var(--hs-surface-alt)', borderColor: 'var(--hs-border)' }}>
-                        <div className="text-[10px] font-bold uppercase" style={{ color: 'var(--hs-muted)' }}>Notice · Exp · Loc</div>
-                        <div className="font-extrabold mt-0.5 truncate">
-                          {sc.notice_period_days ?? cp.notice_period_days ?? '—'}d · {cp.total_experience_years ?? '—'}y · {sc.preferred_location || cp.city || '—'}
-                        </div>
+
+                      {/* 2. Unique Interview Round Dial Strips */}
+                      <div className="lg:col-span-7 divide-y divide-stone-200 border-t lg:border-t-0 lg:border-l border-stone-200 pt-3 lg:pt-0 lg:pl-5">
+                        {(active.interviews || []).length === 0 ? (
+                          <div className="text-xs text-stone-400 py-4 text-center">No interview rounds recorded yet.</div>
+                        ) : (active.interviews || []).map((iv: any) => {
+                          const rUpper = String(iv.round || '').toUpperCase();
+                          const rec = iv.feedback?.recommendation;
+                          const rating = Number(iv.feedback?.overall_rating || 0);
+                          const pct = Math.min(100, Math.round((rating / 5) * 100));
+                          const ringColor = !iv.feedback
+                            ? '#D97706'
+                            : rec === 'no_hire'
+                              ? '#E11D48'
+                              : rec === 'hold'
+                                ? '#EA580C'
+                                : '#0D9488';
+                          const circ = 2 * Math.PI * 16;
+                          const dashOffset = circ - (pct / 100) * circ;
+                          return (
+                            <div key={iv.id} className="py-2.5 flex items-center justify-between gap-3 flex-wrap sm:flex-nowrap">
+                              <div className="flex items-center gap-3 min-w-0">
+                                <svg width="42" height="42" viewBox="0 0 42 42" className="shrink-0 -rotate-90">
+                                  <circle cx="21" cy="21" r="16" fill="none" stroke="#E7E5E4" strokeWidth="3.5" />
+                                  <circle
+                                    cx="21"
+                                    cy="21"
+                                    r="16"
+                                    fill="none"
+                                    stroke={ringColor}
+                                    strokeWidth="3.5"
+                                    strokeDasharray={circ}
+                                    strokeDashoffset={iv.feedback ? dashOffset : circ * 0.75}
+                                    strokeLinecap="round"
+                                  />
+                                  <text
+                                    x="21"
+                                    y="24"
+                                    textAnchor="middle"
+                                    className="rotate-90 origin-center fill-stone-900 font-mono-num"
+                                    style={{ fontSize: '9px', fontWeight: 900 }}
+                                  >
+                                    {iv.feedback ? rating.toFixed(1) : '•••'}
+                                  </text>
+                                </svg>
+                                <div className="min-w-0">
+                                  <div className="flex items-center gap-2 flex-wrap">
+                                    <span className="text-[10px] font-black uppercase tracking-[0.14em] px-2 py-0.5 rounded bg-stone-900 text-stone-50">
+                                      {rUpper || 'ROUND'}
+                                    </span>
+                                    <span className="text-xs font-extrabold text-stone-900 truncate">{iv.interviewer_name || 'Unassigned'}</span>
+                                  </div>
+                                  {iv.feedback ? (
+                                    <div className="text-[10.5px] font-mono-num text-stone-500 mt-0.5">
+                                      T <strong>{iv.feedback.technical_score}</strong> · C <strong>{iv.feedback.communication_score}</strong> · PS <strong>{iv.feedback.problem_solving_score}</strong>
+                                      {iv.feedback.strengths ? <span className="font-sans text-teal-800 ml-2">✓ {iv.feedback.strengths}</span> : null}
+                                      {iv.feedback.concerns ? <span className="font-sans text-rose-700 ml-2">! {iv.feedback.concerns}</span> : null}
+                                    </div>
+                                  ) : (
+                                    <div className="text-[10.5px] text-amber-700 font-semibold mt-0.5">Pending evaluation</div>
+                                  )}
+                                </div>
+                              </div>
+                              <span
+                                className="shrink-0 px-2.5 py-1 rounded-full text-[10px] font-black uppercase tracking-wider border"
+                                style={{
+                                  color: ringColor,
+                                  borderColor: `${ringColor}40`,
+                                  backgroundColor: `${ringColor}12`,
+                                }}
+                              >
+                                {iv.feedback ? String(rec).replace(/_/g, ' ') : iv.status}
+                              </span>
+                            </div>
+                          );
+                        })}
                       </div>
                     </div>
-
-                    {/* 2. Interview Rounds Rollup */}
-                    {(active.interviews || []).length > 0 && (
-                      <div className="overflow-x-auto rounded-xl border" style={{ borderColor: 'var(--hs-border)' }}>
-                        <table className="w-full text-[11px] table-fixed">
-                          <thead style={{ backgroundColor: 'var(--hs-surface-alt)', color: 'var(--hs-muted)' }}>
-                            <tr className="text-left">
-                              <th className="py-2 px-3 w-16">Round</th>
-                              <th className="py-2 px-2 w-32">Interviewer</th>
-                              <th className="py-2 px-2 w-28">Scores (T/C/PS)</th>
-                              <th className="py-2 px-2 w-24">Decision</th>
-                              <th className="py-2 px-3">Strengths / Concerns</th>
-                            </tr>
-                          </thead>
-                          <tbody className="divide-y" style={{ borderColor: 'var(--hs-border)' }}>
-                            {(active.interviews || []).map((iv: any) => (
-                              <tr key={iv.id}>
-                                <td className="py-2 px-3 font-extrabold">{iv.round}</td>
-                                <td className="py-2 px-2 truncate">{iv.interviewer_name || '—'}</td>
-                                <td className="py-2 px-2 font-mono-num">
-                                  {iv.feedback ? `${iv.feedback.technical_score}/${iv.feedback.communication_score}/${iv.feedback.problem_solving_score} (${iv.feedback.overall_rating})` : 'Pending'}
-                                </td>
-                                <td className="py-2 px-2">
-                                  {iv.feedback ? (
-                                    <Badge tone={iv.feedback.recommendation === 'no_hire' ? 'rose' : iv.feedback.recommendation === 'hold' ? 'saffron' : 'jade'}>
-                                      {String(iv.feedback.recommendation).replace(/_/g, ' ')}
-                                    </Badge>
-                                  ) : (
-                                    <Badge tone="neutral">{iv.status}</Badge>
-                                  )}
-                                </td>
-                                <td className="py-2 px-3 truncate">
-                                  {iv.feedback ? (
-                                    <span>
-                                      {iv.feedback.strengths || '—'}
-                                      {iv.feedback.concerns ? <span className="text-rose-700"> · ⚠ {iv.feedback.concerns}</span> : ''}
-                                    </span>
-                                  ) : '—'}
-                                </td>
-                              </tr>
-                            ))}
-                          </tbody>
-                        </table>
-                      </div>
-                    )}
 
                     {/* 3. Missing Items Warning */}
                     {missingChecks.length > 0 && (
@@ -972,7 +1001,11 @@ export const ScreeningPage: React.FC = () => {
                         <Button
                           size="sm"
                           variant="outline"
-                          onClick={() => setZoomForm((z) => ({ ...z, round_label: 'Managerial', title: `Managerial / Final Round — ${active.job_title}` }))}
+                          onClick={() => {
+                            setZoomForm((z) => ({ ...z, round_label: 'Managerial', title: `${active.job_title || 'Job Role'}` }));
+                            setPane('zoom');
+                            toast('Switched to Zoom Interviews — pick date, time & panel for Managerial / HR round.', 'info');
+                          }}
                         >
                           + Schedule Managerial / HR
                         </Button>
@@ -1022,7 +1055,7 @@ export const ScreeningPage: React.FC = () => {
 
                 <div className="grid sm:grid-cols-3 gap-3 text-xs">
                   <label className="space-y-1"><span className="font-bold">Round</span>
-                    <select value={zoomForm.round_label} onChange={(e) => setZoomForm({ ...zoomForm, round_label: e.target.value, title: `${e.target.value} Interview — ${active.job_title}` })} className={inputCls} style={inputStyle}>
+                    <select value={zoomForm.round_label} onChange={(e) => setZoomForm({ ...zoomForm, round_label: e.target.value, title: `${active.job_title || 'Job Role'}` })} className={inputCls} style={inputStyle}>
                       <option value="L1">L1 (Technical)</option>
                       <option value="L2">L2 (Deep Dive / Arch)</option>
                       <option value="Managerial">Managerial</option>
@@ -1313,14 +1346,53 @@ export const ScreeningPage: React.FC = () => {
                                   </div>
 
                                   <div className="grid sm:grid-cols-4 gap-2.5">
-                                    <label className="space-y-1"><span className="font-bold">Offered Total CTC (LPA)</span>
-                                      <input type="number" step="0.5" value={hrDiscForm.offered_ctc_lpa} onChange={(e) => setHrDiscForm({ ...hrDiscForm, offered_ctc_lpa: e.target.value })} placeholder="e.g. 28" className="w-full px-3 py-2 rounded-xl border text-xs bg-white outline-none" style={{ borderColor: 'var(--hs-border)' }} />
-                                    </label>
                                     <label className="space-y-1"><span className="font-bold">Fixed CTC (LPA)</span>
-                                      <input type="number" step="0.5" value={hrDiscForm.fixed_ctc_lpa} onChange={(e) => setHrDiscForm({ ...hrDiscForm, fixed_ctc_lpa: e.target.value })} placeholder="e.g. 25" className="w-full px-3 py-2 rounded-xl border text-xs bg-white outline-none" style={{ borderColor: 'var(--hs-border)' }} />
+                                      <input
+                                        type="number"
+                                        step="0.5"
+                                        value={hrDiscForm.fixed_ctc_lpa}
+                                        onChange={(e) => {
+                                          const fixedVal = e.target.value;
+                                          const total = (parseFloat(fixedVal) || 0) + (parseFloat(hrDiscForm.variable_pay_lpa) || 0);
+                                          setHrDiscForm({
+                                            ...hrDiscForm,
+                                            fixed_ctc_lpa: fixedVal,
+                                            offered_ctc_lpa: total > 0 ? String(Math.round(total * 100) / 100) : '',
+                                          });
+                                        }}
+                                        placeholder="e.g. 25"
+                                        className="w-full px-3 py-2 rounded-xl border text-xs bg-white outline-none"
+                                        style={{ borderColor: 'var(--hs-border)' }}
+                                      />
                                     </label>
                                     <label className="space-y-1"><span className="font-bold">Variable Pay (LPA)</span>
-                                      <input type="number" step="0.5" value={hrDiscForm.variable_pay_lpa} onChange={(e) => setHrDiscForm({ ...hrDiscForm, variable_pay_lpa: e.target.value })} placeholder="e.g. 3" className="w-full px-3 py-2 rounded-xl border text-xs bg-white outline-none" style={{ borderColor: 'var(--hs-border)' }} />
+                                      <input
+                                        type="number"
+                                        step="0.5"
+                                        value={hrDiscForm.variable_pay_lpa}
+                                        onChange={(e) => {
+                                          const varVal = e.target.value;
+                                          const total = (parseFloat(hrDiscForm.fixed_ctc_lpa) || 0) + (parseFloat(varVal) || 0);
+                                          setHrDiscForm({
+                                            ...hrDiscForm,
+                                            variable_pay_lpa: varVal,
+                                            offered_ctc_lpa: total > 0 ? String(Math.round(total * 100) / 100) : '',
+                                          });
+                                        }}
+                                        placeholder="e.g. 3"
+                                        className="w-full px-3 py-2 rounded-xl border text-xs bg-white outline-none"
+                                        style={{ borderColor: 'var(--hs-border)' }}
+                                      />
+                                    </label>
+                                    <label className="space-y-1"><span className="font-bold">Offered Total CTC (LPA) <span className="text-[10px] font-semibold text-indigo-600">(Auto)</span></span>
+                                      <input
+                                        type="number"
+                                        readOnly
+                                        value={hrDiscForm.offered_ctc_lpa}
+                                        placeholder="Fixed + Variable"
+                                        className="w-full px-3 py-2 rounded-xl border text-xs font-mono-num font-black bg-indigo-50/70 text-indigo-950 outline-none cursor-not-allowed"
+                                        style={{ borderColor: '#C7D2FE' }}
+                                      />
                                     </label>
                                     <label className="space-y-1"><span className="font-bold">Joining Bonus (LPA)</span>
                                       <input type="number" step="0.5" value={hrDiscForm.joining_bonus_lpa} onChange={(e) => setHrDiscForm({ ...hrDiscForm, joining_bonus_lpa: e.target.value })} placeholder="e.g. 1" className="w-full px-3 py-2 rounded-xl border text-xs bg-white outline-none" style={{ borderColor: 'var(--hs-border)' }} />

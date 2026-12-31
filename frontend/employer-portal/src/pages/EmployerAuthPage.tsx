@@ -334,6 +334,7 @@ export const EmployerAuthPage: React.FC = () => {
     }
   };
 
+  const DEPT_DOT_PALETTE = ['#10B981', '#0EA5E9', '#F59E0B', '#3B82F6', '#F97316', '#8B5CF6', '#EC4899', '#14B8A6'];
   const dockRoles = tenant?.company_code === 'KAL1' || !tenant
     ? [
         { label: 'Owner', email: 'employer@kalaveda.example.in', dot: '#6366F1' },
@@ -344,7 +345,16 @@ export const EmployerAuthPage: React.FC = () => {
         { label: 'Facilities', email: 'facilities@kalaveda.example.in', dot: '#F97316' },
       ]
     : [
-        { label: 'Owner', email: `employer@${tenant.slug.split('-')[0]}.example.in`, dot: '#6366F1' },
+        {
+          label: 'Owner',
+          email: tenant.owner_email || `admin@${tenant.slug.split('-')[0]}.com`,
+          dot: '#6366F1',
+        },
+        ...((tenant.department_logins || []).map((d: any, idx: number) => ({
+          label: d.department_name || 'Dept Admin',
+          email: d.email,
+          dot: DEPT_DOT_PALETTE[idx % DEPT_DOT_PALETTE.length],
+        }))),
       ];
 
   const inputCls =
